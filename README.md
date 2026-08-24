@@ -39,6 +39,39 @@ On mainnet it gets faster still: every order fans out to both the Cardano native
 book and p2p.foundation's global merchant network, $31.4M settled across
 341,200+ orders, so it fills wherever a merchant answers first.
 
+## See it on chain
+
+Everything below is live on Cardano Preprod. No screenshots, no demo video.
+
+**The escrow contract.** Every order that has ever existed, in one place:
+[`addr_test1wrultc…qng2vfq`](https://preprod.cardanoscan.io/address/addr_test1wrultc2jal2y5ql8m5ant6u4xkn79zgpr8d590tav7fyjcqng2vfq)
+
+**One order, end to end.** The four transactions of a single trade, in order:
+
+| Step | Transaction |
+| --- | --- |
+| Buyer locks the stablecoin | [`88accf40…`](https://preprod.cardanoscan.io/transaction/88accf4062e5e7ddb527b79a42cf104bbb5e7db8690d778c3b7bdd59c9315ba3) |
+| Merchant accepts | [`b2089cc1…`](https://preprod.cardanoscan.io/transaction/b2089cc1e135affc9ae612fa4e7f3c0dd408a4939dbf6530e56a31332178fb6d) |
+| Buyer confirms the cash arrived | [`b4f97a0e…`](https://preprod.cardanoscan.io/transaction/b4f97a0e97cd179b4d861ac183e56e265bb94409651d341f870657deccbdc461) |
+| Escrow releases to the merchant | [`0739e8d8…`](https://preprod.cardanoscan.io/transaction/0739e8d89b192ce6fe0e60bc1b73166e323d55ccbcc42c0bc1bac9312469ada3) |
+
+That last one is worth opening. It was submitted by a wallet generated
+seconds earlier that had never touched the order, because `Complete`
+authorises nobody: the escrow can only pay the merchant, so whoever pushes
+the transaction is irrelevant. No signature from the merchant, and no key
+of ours anywhere in it.
+
+**CIP-0170 identity.** A DID anchored by each party from their own wallet:
+
+| | Transaction |
+| --- | --- |
+| Buyer | [`094ca474…`](https://preprod.cardanoscan.io/transaction/094ca474bb54d1e27bdbe3ac5c298e3d05baef755411b9a728f365670b8d1963) |
+| Merchant | [`abd56962…`](https://preprod.cardanoscan.io/transaction/abd56962988bb8031d7c42dc4df58fd5f4e3e5a3835888a6e9835b7e3ad2536b) |
+
+Open either and look at the metadata: label 170 carries the `ATTEST`
+envelope, label 1170 carries the record. `scripts/identity-anchor.mjs`
+reproduces both and asserts the round trip.
+
 ## What is in this repo
 
 ```
