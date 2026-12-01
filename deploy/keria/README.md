@@ -37,8 +37,18 @@ rate quotes — so there is no slack to lose.
 2. Generate **three different** salts, once each:
 
    ```
-   python3 -c "import secrets,base64; print('0A'+base64.urlsafe_b64encode(secrets.token_bytes(16)).decode()[:22])"
+   python3 -c "import secrets,base64; print('0A'+base64.urlsafe_b64encode(b'\x00\x00'+secrets.token_bytes(16)).decode()[2:24])"
    ```
+
+   The two zero bytes are not decoration. A CESR `0A` salt is a 2-char
+   code over a 16-byte value, and 16 is not a multiple of 3, so the
+   encoding prepends two pad bytes and the code replaces their first two
+   characters. Encode the raw 16 bytes without them and the pad bits
+   land non-zero, which keripy rejects at startup with
+   `ConversionError: Nonzero midpad bytes` -- an error that names
+   neither the salt nor the generator. **92% of salts from the earlier
+   form in this file were invalid**, so it mostly failed, and the 8%
+   that worked made it look like bad luck rather than a bad command.
 
    Reusing one salt across the three gives them the same identifier —
    one witness wearing three hats. `toad` 2 would then be satisfied by a
