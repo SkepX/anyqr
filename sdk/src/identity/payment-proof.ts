@@ -25,6 +25,8 @@ import {
   type ReclaimProofInput,
   type VerifyReclaimOptions,
 } from "./reclaim.js";
+import type { PayeeKind, Strength } from "./bank-alerts.js";
+import { IST_OFFSET_MS } from "./banks.js";
 
 /**
  * The normalised fields, whatever bank or app produced them.
@@ -42,8 +44,11 @@ export const PaymentFields = z.object({
   amount: z.string().min(1),
   /** Bank/UPI reference, the UTR in India. */
   reference: z.string().min(1),
-  /** The payee's UPI id, which must be the shop the order names. */
-  payeeVpa: z.string().min(1),
+  /**
+   * Who was paid: a VPA or a merchant name, depending on the bank. See
+   * `PayeeKind` — HDFC names the VPA, ICICI and Axis name the merchant.
+   */
+  payee: z.string().min(1),
   /** When the payment happened, ISO 8601 or epoch ms as a string. */
   paidAt: z.string().min(1),
 });
@@ -59,6 +64,12 @@ export interface PaymentExpectation {
    * inconsistent about it and a VPA is not case-sensitive.
    */
   payeeVpa: string;
+  /**
+   * The shop's display name, for banks whose alert names the merchant
+   * rather than the VPA. Optional because the VPA is the real binding;
+   * without it a name-only proof cannot be checked and is refused.
+   */
+  payeeName?: string;
   /**
    * The order's committed amount, in the currency's smallest unit.
    *
@@ -87,6 +98,38 @@ export interface PaymentMatch {
    * provider, the extracted parameters and the binding context together.
    */
   proofId: string | null;
+  /**
+   * How much a MATCHING proof settles. "decisive" leaves the resolvers
+   * nothing to judge; "supporting" is strong evidence they confirm. Taken
+   * from the alert template, and "supporting" when none is given, so an
+   * unlabelled proof can never quietly settle a dispute on its own.
+   */
+  strength: Strength;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The IST calendar day an instant falls on, as a day number. */
+const istDay = (instant: number) => Math.floor((instant + IST_OFFSET_MS) / DAY_MS);
+
+/**
+ * Whether two merchant names plausibly name the same payee.
+ *
+ * Banks show the name the payee registered with their PSP, which is not
+ * the name on the shop's QR: "ZEPTO MARKETPLACE" against "Zepto". So one
+ * name may be the start of the other — but only on a word boundary, and
+ * only past four characters, so "SWIG" is not "SWIGGY" and "ABC" is not
+ * "ABC TRADERS". A miss is not a verdict: name-only proofs go to the
+ * resolvers either way, and this tells them why.
+ */
+export function namesAgree(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s.toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const [x, y] = [norm(a), norm(b)];
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 4 && long.startsWith(short + " ");
 }
 
 /**
@@ -129,8 +172,19 @@ export function matchPaymentProof(
     boundTo: string;
     fields: unknown;
     usedProofIds?: ReadonlySet<string>;
+    /**
+     * What the alert template says about these fields. Defaults to a VPA,
+     * a precise time, and "supporting" — the safe reading of a proof that
+     * arrives without one.
+     */
+    source?: { payeeKind: PayeeKind; precision: "day" | "second"; strength: Strength };
   },
 ): PaymentMatch {
+  const source = opts.source ?? {
+    payeeKind: "vpa" as const,
+    precision: "second" as const,
+    strength: "supporting" as const,
+  };
   const reasons: string[] = [];
 
   const verdict = verifyReclaimProof(proof, opts);
@@ -145,7 +199,7 @@ export function matchPaymentProof(
         .map((i) => `${i.path.join(".")} ${i.message}`)
         .join(", ")}`,
     );
-    return { ok: false, reasons, fields: null, proofId: verdict.identifier };
+    return { ok: false, reasons, fields: null, proofId: verdict.identifier, strength: source.strength };
   }
   const f = parsed.data;
 
@@ -159,14 +213,32 @@ export function matchPaymentProof(
   // The payee, not a note. A proof of paying the RIGHT AMOUNT to the
   // WRONG SHOP is the failure this catches, and it is the likely one:
   // a merchant with many daily payments has plenty of them.
-  if (f.payeeVpa.trim().toLowerCase() !== expect.payeeVpa.trim().toLowerCase())
+  if (source.payeeKind === "vpa") {
+    if (f.payee.trim().toLowerCase() !== expect.payeeVpa.trim().toLowerCase())
+      reasons.push(`paid ${f.payee}, but the order names ${expect.payeeVpa}`);
+  } else if (!expect.payeeName) {
     reasons.push(
-      `paid ${f.payeeVpa}, but the order names ${expect.payeeVpa}`,
+      "this bank names the merchant rather than the VPA, and the order carries no name to compare",
     );
+  } else if (!namesAgree(f.payee, expect.payeeName)) {
+    reasons.push(`paid "${f.payee}", but the order names "${expect.payeeName}"`);
+  }
 
+  // AT THE PRECISION THE BANK GIVES. HDFC and ICICI alerts carry a date
+  // and no time, which parses to midnight. Compared against the order's
+  // exact placement instant, every same-day payment would read as made
+  // BEFORE the order existed — and a merchant who paid at 14:30 for an
+  // order placed at 14:00 would lose the dispute. A date-only proof is
+  // therefore compared by IST calendar day.
   const at = parsePaidAt(f.paidAt);
   if (at === null) reasons.push(`paidAt "${f.paidAt}" is not a date`);
-  else if (at < expect.notBefore)
+  else if (source.precision === "day") {
+    const paidDay = Math.floor(at / DAY_MS);
+    if (paidDay < istDay(expect.notBefore))
+      reasons.push("payment's date predates the order, so it cannot be for it");
+    else if (paidDay > istDay(expect.notAfter))
+      reasons.push("payment's date is after the order's window closed");
+  } else if (at < expect.notBefore)
     reasons.push("payment predates the order, so it cannot be for it");
   else if (at > expect.notAfter)
     reasons.push("payment is after the order's window closed");
@@ -183,6 +255,7 @@ export function matchPaymentProof(
     reasons,
     fields: f,
     proofId: verdict.identifier,
+    strength: source.strength,
   };
 }
 

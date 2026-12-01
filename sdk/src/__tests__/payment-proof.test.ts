@@ -5,9 +5,8 @@ import {
   matchPaymentProof,
   withUniquePaise,
   parseBankDate,
-  bankById,
-  banksReady,
-  BANKS,
+  namesAgree,
+  type PaymentExpectation,
 } from "../index.js";
 
 /**
@@ -79,7 +78,7 @@ describe("matchPaymentProof", () => {
   const good = {
     amount: "500.37",
     reference: "412345678901",
-    payeeVpa: SHOP,
+    payee: SHOP,
     paidAt: "2026-12-01T14:32:00Z",
   };
   // The proof's own cryptography is verifyReclaimProof's job and is
@@ -105,13 +104,13 @@ describe("matchPaymentProof", () => {
   it("catches the right amount paid to the WRONG SHOP", () => {
     // The likely failure, not an exotic one: a merchant with many daily
     // payments has plenty of valid proofs of paying someone else.
-    expect(reasonsFor({ ...good, payeeVpa: "someoneelse@okhdfcbank" })).toMatch(
+    expect(reasonsFor({ ...good, payee: "someoneelse@okhdfcbank" })).toMatch(
       /but the order names chaiwala@okaxis/,
     );
   });
 
   it("ignores VPA case, which banks are inconsistent about", () => {
-    expect(reasonsFor({ ...good, payeeVpa: "ChaiWala@OkAxis" })).not.toMatch(
+    expect(reasonsFor({ ...good, payee: "ChaiWala@OkAxis" })).not.toMatch(
       /order names/,
     );
   });
@@ -191,49 +190,146 @@ describe("parseBankDate", () => {
     expect(parseBankDate("8 Oct 2026", "DD-MM-YY")).toBeNull();
     expect(parseBankDate("", "DD-MM-YY")).toBeNull();
   });
-});
 
-describe("bank registry", () => {
-  it("lists HDFC with patterns written against real alerts", () => {
-    const hdfc = bankById("hdfc")!;
-    expect(hdfc.patterns.amount).toContain("is debited");
-    expect(hdfc.patterns.reference).toContain("UPI transaction reference");
+  it("reads ICICI's DD-Mon-YY in any case", () => {
+    expect(parseBankDate("19-Nov-26", "DD-Mon-YY")).toBe(Date.UTC(2026, 10, 19));
+    expect(parseBankDate("19-NOV-26", "DD-Mon-YY")).toBe(Date.UTC(2026, 10, 19));
   });
 
-  it("reports banks with no provider as not ready, rather than hiding them", () => {
-    // A merchant on an unsupported bank should learn that at onboarding,
-    // not when they are trying to prove a payment during a dispute.
-    const ready = banksReady().map((b) => b.id);
-    expect(ready).not.toContain("icici");
-    expect(BANKS.map((b) => b.id)).toContain("icici");
-  });
-
-  it("has no bank claiming a provider without patterns", () => {
-    for (const b of BANKS)
-      if (b.providerId !== null) expect(b.patterns.amount).not.toBe("");
+  it("refuses an unknown month and a 30th of February", () => {
+    expect(parseBankDate("19-Foo-26", "DD-Mon-YY")).toBeNull();
+    expect(parseBankDate("30-Feb-26", "DD-Mon-YY")).toBeNull();
   });
 });
 
-describe("payee binding strength", () => {
-  it("excludes a bank that proves only a merchant name", () => {
-    // Reported ICICI samples name "ZOMATO credited" rather than a VPA.
-    // Many shops share a name, and a name cannot be compared to the
-    // address the buyer encrypted into the order, so accepting it would
-    // mean resolving disputes on evidence any same-named shop could
-    // produce. Better to refuse the bank than to weaken the check.
-    const nameOnly = {
-      ...bankById("hdfc")!,
-      id: "nameonly",
-      providerId: "p_x",
-      payeeBinding: "name" as const,
+/**
+ * Date-only alerts. HDFC and ICICI give a date with no time, which parses
+ * to midnight. The bug this guards: compared against the order's exact
+ * placement instant, a same-day payment read as made BEFORE the order, so
+ * a merchant who genuinely paid lost the dispute.
+ */
+describe("matchPaymentProof at day precision", () => {
+  // Placed 14:00 IST on 1 Dec, window to 15:00 IST.
+  const expectation = {
+    orderId: "o",
+    payeeVpa: "swiggyupi@axb",
+    fiatAmount: 25_037n,
+    notBefore: Date.parse("2026-12-01T08:30:00Z"),
+    notAfter: Date.parse("2026-12-01T09:30:00Z"),
+  };
+  const run = (paidAt: number, precision: "day" | "second") =>
+    matchPaymentProof({}, expectation, {
+      attestors: ["0x" + "11".repeat(20)],
+      boundTo: "ab".repeat(28),
+      usedProofIds: new Set<string>(),
+      fields: {
+        amount: "250.37",
+        reference: "123456789012",
+        payee: "swiggyupi@axb",
+        paidAt: String(paidAt),
+      },
+      source: { payeeKind: "vpa", precision, strength: "decisive" },
+    }).reasons.join(" | ");
+
+  const sameDay = Date.UTC(2026, 11, 1); // what parseBankDate returns
+
+  it("accepts a same-day date at day precision", () => {
+    expect(run(sameDay, "day")).not.toMatch(/predates|after the order/);
+  });
+
+  it("would have rejected that same proof at second precision", () => {
+    // The bug, reproduced: midnight is before 14:00 IST.
+    expect(run(sameDay, "second")).toMatch(/predates the order/);
+  });
+
+  it("still rejects the day before", () => {
+    expect(run(Date.UTC(2026, 10, 30), "day")).toMatch(/predates the order/);
+  });
+
+  it("still rejects the day after", () => {
+    expect(run(Date.UTC(2026, 11, 2), "day")).toMatch(/after the order's window/);
+  });
+
+  it("uses the IST day, not the UTC day, at the edges", () => {
+    // 00:30 IST on 2 Dec is 19:00 UTC on 1 Dec. An order placed then is
+    // on IST day 2 Dec, so a proof dated 1 Dec is BEFORE it.
+    const late = {
+      ...expectation,
+      notBefore: Date.parse("2026-12-01T19:00:00Z"),
+      notAfter: Date.parse("2026-12-01T20:00:00Z"),
     };
-    expect(nameOnly.payeeBinding).not.toBe("vpa");
-    expect(banksReady().every((b) => b.payeeBinding === "vpa")).toBe(true);
+    const reasons = matchPaymentProof({}, late, {
+      attestors: ["0x" + "11".repeat(20)],
+      boundTo: "ab".repeat(28),
+      usedProofIds: new Set<string>(),
+      fields: { amount: "250.37", reference: "123456789012", payee: "swiggyupi@axb", paidAt: String(sameDay) },
+      source: { payeeKind: "vpa", precision: "day", strength: "decisive" },
+    }).reasons.join(" | ");
+    expect(reasons).toMatch(/predates the order/);
+  });
+});
+
+describe("matchPaymentProof with a name-only bank", () => {
+  const base = {
+    orderId: "o",
+    payeeVpa: "zepto.payu@icici",
+    payeeName: "Zepto",
+    fiatAmount: 29_937n,
+    notBefore: Date.parse("2026-11-20T07:00:00Z"),
+    notAfter: Date.parse("2026-11-20T09:00:00Z"),
+  };
+  const run = (payee: string, expect: PaymentExpectation = base) =>
+    matchPaymentProof({}, expect, {
+      attestors: ["0x" + "11".repeat(20)],
+      boundTo: "ab".repeat(28),
+      usedProofIds: new Set<string>(),
+      fields: { amount: "299.37", reference: "123456789012", payee, paidAt: "2026-11-20T07:35:47Z" },
+      source: { payeeKind: "name", precision: "second", strength: "supporting" },
+    });
+
+  it("accepts the registered name extending the QR name", () => {
+    expect(run("ZEPTO MARKETPLACE").reasons.join(" ")).not.toMatch(/order names/);
   });
 
-  it("never reports a bank as ready while its binding is unknown", () => {
-    for (const b of BANKS)
-      if (b.payeeBinding === "unknown")
-        expect(banksReady().map((x) => x.id)).not.toContain(b.id);
+  it("reports a different merchant", () => {
+    expect(run("BLINKIT").reasons.join(" ")).toMatch(/but the order names "Zepto"/);
+  });
+
+  it("refuses when the order carries no name to compare", () => {
+    const { payeeName: _, ...noName } = base;
+    expect(run("ZEPTO MARKETPLACE", noName).reasons.join(" ")).toMatch(/no name to compare/);
+  });
+
+  it("reports a name-only proof as supporting, never decisive", () => {
+    expect(run("ZEPTO MARKETPLACE").strength).toBe("supporting");
+  });
+});
+
+describe("matchPaymentProof strength", () => {
+  it("defaults to supporting when no template is named", () => {
+    // An unlabelled proof must never settle a dispute on its own.
+    const m = matchPaymentProof(
+      {},
+      { orderId: "o", payeeVpa: "a@b", fiatAmount: 100n, notBefore: 0, notAfter: 1 },
+      { attestors: ["0x" + "11".repeat(20)], boundTo: "ab".repeat(28), fields: {} },
+    );
+    expect(m.strength).toBe("supporting");
+  });
+});
+
+describe("namesAgree", () => {
+  it("matches on a word boundary past four characters", () => {
+    expect(namesAgree("Zepto", "ZEPTO MARKETPLACE")).toBe(true);
+    expect(namesAgree("Swiggy Ltd", "SWIGGY LTD")).toBe(true);
+  });
+
+  it("does not match a mid-word or too-short prefix", () => {
+    expect(namesAgree("SWIG", "SWIGGY")).toBe(false);
+    expect(namesAgree("ABC", "ABC TRADERS")).toBe(false);
+  });
+
+  it("does not match different merchants", () => {
+    expect(namesAgree("BLINKIT", "ZEPTO")).toBe(false);
+    expect(namesAgree("", "ZEPTO")).toBe(false);
   });
 });

@@ -44,9 +44,11 @@ export { routeOrders, orderVisibility, headStartFor, HEAD_START_MS, OBSERVABILIT
 export type { RoutableOrder, RoutingOptions } from "./identity/routing.js";
 export { verifyReclaimProof, claimFromProof, bindingContext, reclaimIdentifier, reclaimSignData, recoverReclaimSigner, reclaimAttestors } from "./identity/reclaim.js";
 export type { ReclaimVerdict, VerifyReclaimOptions, ReclaimClaimInfo } from "./identity/reclaim.js";
-export { matchPaymentProof, parseMinorUnits, parsePaidAt, withUniquePaise, PaymentFields } from "./identity/payment-proof.js";
-export { BANKS, bankById, banksReady, parseBankDate, RawBankFields } from "./identity/banks.js";
+export { matchPaymentProof, namesAgree, parseMinorUnits, parsePaidAt, withUniquePaise, PaymentFields } from "./identity/payment-proof.js";
+export { BANKS, bankById, bankForSender, senderAddress, parseBankDate, istInstant, IST_OFFSET_MS } from "./identity/banks.js";
 export type { BankProfile, BankDateFormat } from "./identity/banks.js";
+export { ALERT_TEMPLATES, templatesFor, strengthOf, bankReadiness, banksReady, normaliseAlertText, parseAlert } from "./identity/bank-alerts.js";
+export type { AlertTemplate, ParsedAlert, PayeeKind, Provenance, Strength } from "./identity/bank-alerts.js";
 export type { PaymentExpectation, PaymentMatch } from "./identity/payment-proof.js";
 export type { IdentityDraft, Sealer } from "./identity/schema.js";
 export * from "./identity/schema.js";

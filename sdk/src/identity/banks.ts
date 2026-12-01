@@ -1,203 +1,186 @@
 /**
- * Bank profiles: the only per-bank knowledge in the system.
+ * Indian banks, and the exact addresses their UPI alerts come from.
  *
- * Every Indian bank phrases its UPI alert differently, but all of them
- * carry the same four facts, so the difference is confined to the regexes
- * here. Everything downstream — matching a payment to an order, replay
- * prevention, publishing the decision — works on the normalised shape and
- * never learns which bank a proof came from.
+ * Bank-level facts only. The alert TEMPLATES — the regexes — live in
+ * bank-alerts.ts, because one bank sends several and they change on their
+ * own schedule: HDFC alone sends at least two different UPI debit wordings.
  *
- * ADDING A BANK is one entry plus one Reclaim provider built from the
- * same patterns. No code changes anywhere else, and no existing bank can
- * be affected by a new one.
- *
- * WHY NOT ONE PROVIDER THAT GRABS THE WHOLE EMAIL BODY. It would be
- * simpler — all parsing would move here, where we can fix it without
- * touching a dashboard. It also throws away the reason for using Reclaim:
- * the attestor would sign the merchant's entire message rather than four
- * fields, and a dispute would disclose everything in that email to
- * whoever reads the resolution. Selective disclosure is the feature.
+ * Every sender here was seen in a real inbox or in an open-source parser
+ * written by someone who holds that account. Where neither exists the
+ * list is empty rather than guessed.
  */
-import { z } from "zod";
-
-/** How a bank writes dates, since none of them agree. */
-export type BankDateFormat = "DD-MM-YY" | "DD-MM-YYYY" | "DD/MM/YYYY";
-
-/**
- * How strongly a bank's alert identifies WHO was paid.
- *
- * Not a detail. HDFC names the payee's VPA, which is the shop's own
- * identifier and the thing an order commits to. Reported samples of
- * ICICI's alert name a MERCHANT INSTEAD ("ZOMATO credited"), and a
- * merchant name is far weaker: many shops share one, and it cannot be
- * compared to the address the buyer encrypted into the order.
- *
- * A bank that proves only the name cannot settle a dispute on its own.
- * Saying so here means a merchant is told at onboarding, rather than a
- * verifier quietly accepting a weaker match than it believes it has.
- */
-export type PayeeBinding =
-  /** The payee's UPI id. Comparable to the order's own shop address. */
-  | "vpa"
-  /** Only a display name. Not sufficient alone; needs a second signal. */
-  | "name"
-  /** Not yet known, because no real alert has been seen. */
-  | "unknown";
 
 export interface BankProfile {
   /** Stable id, used in records and never shown to a user. */
   id: string;
   name: string;
-  /** The address the alert comes from. Narrows the provider's search. */
-  sender: string;
   /**
-   * The Reclaim provider built from the patterns below.
+   * Exact From: addresses, current and legacy, lowercase.
    *
-   * Null until one exists. A null provider means this bank cannot be used
-   * for disputes yet, which `banksReady` reports rather than discovering
-   * at the moment a merchant needs to prove something.
+   * Indian banks are moving alerts to the .bank.in domain — HDFC already
+   * sends from alerts@hdfcbank.bank.in, and Axis and ICICI appear on
+   * axis.bank.in and icici.bank.in in parsers built against current mail —
+   * so both domains are listed while the migration runs.
+   *
+   * MATCHED EXACTLY, NEVER AS A SUBSTRING. One parser we studied matched
+   * senders with `includes()`, which accepts alerts@hdfcbank.net.evil.com
+   * as HDFC. Two others carry exactly that address as a test fixture.
+   */
+  senders: readonly string[];
+  /**
+   * The Reclaim provider for this bank's alerts.
+   *
+   * Null until one exists. A bank without a provider cannot be used to
+   * prove a payment, which `banksReady` reports at onboarding rather than
+   * a merchant discovering it during a dispute.
    */
   providerId: string | null;
-  /**
-   * The four extraction patterns, exactly as entered in the Reclaim
-   * dashboard. Kept here as the single source of truth so the dashboard
-   * and this code cannot drift apart silently: a provider built from a
-   * different pattern than the one we document is a provider whose
-   * failures nobody can reproduce.
-   */
-  patterns: {
-    amount: string;
-    payeeVpa: string;
-    paidOn: string;
-    reference: string;
-  };
-  dateFormat: BankDateFormat;
-  /** What this bank's alert proves about the payee. See PayeeBinding. */
-  payeeBinding: PayeeBinding;
-  /** Anything about this bank a reader should know. */
   notes?: string;
 }
 
-/**
- * HDFC. Verified against real alerts, not guessed.
- *
- *   Rs.250.00 is debited from your account ending 1234 towards VPA
- *   swiggyupi@axb (Swiggy Ltd) on 15-10-26.
- *
- *   UPI transaction reference no.: 123456789012.
- *
- * NOTE THE ABSENCE. There is no payment note or remark anywhere in the
- * message. The order id cannot travel there, which is why an order is
- * bound by payee VPA and an exact amount instead — see matchPaymentProof.
- */
-const HDFC: BankProfile = {
-  id: "hdfc",
-  name: "HDFC Bank",
-  sender: "alerts@hdfcbank.bank.in",
-  providerId: null,
-  patterns: {
-    amount: String.raw`Rs\.([0-9,]+\.[0-9]{2})\s+is debited`,
-    payeeVpa: String.raw`towards VPA\s+([A-Za-z0-9.\-_]+@[A-Za-z0-9.\-_]+)`,
-    paidOn: String.raw`on\s+(\d{2}-\d{2}-\d{2})\.`,
-    reference: String.raw`UPI transaction reference no\.:\s*(\d{12})`,
+export const BANKS: readonly BankProfile[] = [
+  {
+    id: "hdfc",
+    name: "HDFC Bank",
+    senders: ["alerts@hdfcbank.bank.in", "alerts@hdfcbank.net"],
+    providerId: null,
+    notes:
+      "alerts@hdfcbank.bank.in verified in a real inbox. alerts@hdfcbank.net " +
+      "is the legacy address, present in several independent parsers.",
   },
-  dateFormat: "DD-MM-YY",
-  payeeBinding: "vpa",
-  notes:
-    "Verified against real alerts. Carries no payment note, so binding is " +
-    "payee VPA plus an exact amount. The body's date has no time; the " +
-    "message header does.",
-};
-
-/**
- * Banks we have not seen an alert from yet.
- *
- * Listed deliberately rather than left out. A merchant on one of these
- * can be told "your bank is not supported yet" at onboarding, which is a
- * far better moment to find out than during a dispute. Filling one in
- * needs a single real alert to write the patterns against — guessing
- * them produces a provider that fails only when it matters.
- */
-const PENDING: readonly BankProfile[] = (
-  [
-    ["icici", "ICICI Bank", "credit_cards@icicibank.com"],
-    ["sbi", "State Bank of India", "donotreply.sbi@alerts.sbi.co.in"],
-    ["axis", "Axis Bank", "alerts@axisbank.com"],
-    ["kotak", "Kotak Mahindra Bank", "creditcardstatements@kotak.com"],
-  ] as const
-).map(([id, name, sender]) => ({
-  id,
-  name,
-  sender,
-  providerId: null,
-  patterns: { amount: "", payeeVpa: "", paidOn: "", reference: "" },
-  dateFormat: "DD-MM-YY" as const,
-  payeeBinding: "unknown" as const,
-  notes:
-    "No real alert seen. Published samples for these banks are synthetic, " +
-    "inconsistent, and mostly SMS rather than email -- one reported ICICI " +
-    "format names a MERCHANT rather than a VPA, which would not bind an " +
-    "order at all. Patterns written from those would fail during a dispute " +
-    "or, worse, match the wrong field. One real alert settles it.",
-}));
-
-export const BANKS: readonly BankProfile[] = [HDFC, ...PENDING];
+  {
+    id: "icici",
+    name: "ICICI Bank",
+    senders: [
+      "customernotification@icici.bank.in",
+      "alert@icici.bank.in",
+      "customernotification@icicibank.com",
+      "alerts@icicibank.com",
+    ],
+    providerId: null,
+    notes: "Not verified in a real inbox. Addresses from three parsers.",
+  },
+  {
+    id: "axis",
+    name: "Axis Bank",
+    senders: ["alerts@axis.bank.in", "alerts@axisbank.com"],
+    providerId: null,
+    notes: "Not verified in a real inbox. Addresses from four parsers.",
+  },
+  {
+    id: "sbi",
+    name: "State Bank of India",
+    senders: ["alerts@sbi.co.in", "sbiinb@sbi.co.in"],
+    providerId: null,
+    notes:
+      "Single source. SBI mostly alerts UPI by SMS, and may not email every " +
+      "UPI debit at all — confirm a merchant actually receives one.",
+  },
+  {
+    id: "kotak",
+    name: "Kotak Mahindra Bank",
+    senders: [],
+    providerId: null,
+    notes:
+      "No sender and no template found. None of six open-source parsers " +
+      "handle Kotak, and its alert policy changed in 2023 and again in 2025. " +
+      "Needs one real alert before anything can be written.",
+  },
+];
 
 export const bankById = (id: string): BankProfile | undefined =>
   BANKS.find((b) => b.id === id);
 
 /**
- * Banks a merchant can actually settle a dispute with today.
+ * The bare address from a From: header, lowercase, or null.
  *
- * Requires a provider, real patterns, AND a payee binding strong enough
- * to tie a payment to an order. A bank that proves only a merchant name
- * is excluded: accepting it would mean resolving disputes on evidence
- * that a shop with the same name could have produced.
+ * Accepts `HDFC Bank InstaAlerts <alerts@hdfcbank.bank.in>` and a bare
+ * address. Anything else — two addresses, no address — is null, so a
+ * header crafted to look like two senders cannot match either.
  */
-export const banksReady = (): readonly BankProfile[] =>
-  BANKS.filter(
-    (b) =>
-      b.providerId !== null &&
-      b.patterns.amount !== "" &&
-      b.payeeBinding === "vpa",
-  );
+export function senderAddress(from: string): string | null {
+  const angled = from.match(/<([^<>\s@]+@[^<>\s@]+)>/g);
+  if (angled) {
+    if (angled.length !== 1) return null;
+    return angled[0].slice(1, -1).toLowerCase();
+  }
+  const bare = /^\s*([^<>\s@]+@[^<>\s@]+)\s*$/.exec(from);
+  return bare ? bare[1].toLowerCase() : null;
+}
 
-/** What a bank's provider hands back, before normalisation. */
-export const RawBankFields = z.object({
-  amount: z.string().min(1),
-  payeeVpa: z.string().min(1),
-  paidOn: z.string().min(1),
-  reference: z.string().min(1),
-});
-export type RawBankFields = z.infer<typeof RawBankFields>;
+/** The bank an alert came from, by exact sender address, or null. */
+export function bankForSender(from: string): BankProfile | null {
+  const addr = senderAddress(from);
+  if (!addr) return null;
+  return BANKS.find((b) => b.senders.includes(addr)) ?? null;
+}
+
+/** How a bank writes dates, since none of them agree. */
+export type BankDateFormat = "DD-MM-YY" | "DD-Mon-YY" | "DD-MM-YYYY";
+
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
 
 /**
- * A bank's date into epoch ms, UTC midnight.
+ * A bank's date as epoch ms at UTC midnight of that CALENDAR date.
  *
- * Two-digit years are read as 2000+NN. That is wrong for 1999 and right
- * for every date a UPI payment can have, and the alternative — a sliding
- * window — would silently reinterpret old proofs as the window moved.
+ * The value names a day, not an instant — banks write the date in IST, and
+ * a date alone says nothing about the hour. Callers compare it at day
+ * precision; see `matchPaymentProof`.
  *
- * Returns null rather than a guess. A date this cannot read must stop the
- * proof, because "paid inside the order's window" is one of the four
- * checks and a wrong date passes it for the wrong reason.
+ * Two-digit years are 2000+NN: wrong for 1999, right for every date a UPI
+ * payment can carry, and a sliding window would silently reinterpret old
+ * proofs as it moved.
+ *
+ * Returns null rather than a guess. "Paid inside the order's window" is one
+ * of the four checks, and a misread date passes it for the wrong reason.
  */
 export function parseBankDate(
   raw: string,
   format: BankDateFormat,
 ): number | null {
-  const m = /^(\d{2})[-/](\d{2})[-/](\d{2}|\d{4})$/.exec(raw.trim());
-  if (!m) return null;
-  const [, dd, mm, yy] = m;
-  const year = yy.length === 2 ? 2000 + Number(yy) : Number(yy);
-  const month = Number(mm);
-  const day = Number(dd);
+  const s = raw.trim();
+  let day: number, month: number, year: number;
+
+  if (format === "DD-Mon-YY") {
+    const m = /^(\d{2})-([A-Za-z]{3})-(\d{2})$/.exec(s);
+    if (!m) return null;
+    const mon = MONTHS[m[2].toLowerCase()];
+    if (!mon) return null;
+    [day, month, year] = [Number(m[1]), mon, 2000 + Number(m[3])];
+  } else {
+    const m =
+      format === "DD-MM-YY"
+        ? /^(\d{2})-(\d{2})-(\d{2})$/.exec(s)
+        : /^(\d{2})-(\d{2})-(\d{4})$/.exec(s);
+    if (!m) return null;
+    const y = Number(m[3]);
+    [day, month, year] = [Number(m[1]), Number(m[2]), m[3].length === 2 ? 2000 + y : y];
+  }
+
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const t = Date.UTC(year, month - 1, day);
-  // Date.UTC rolls 31 February into March rather than failing, so check
-  // the parts survived the round trip.
+  // Date.UTC rolls 31 February into March rather than failing.
   const d = new Date(t);
   if (d.getUTCDate() !== day || d.getUTCMonth() !== month - 1) return null;
-  if (format === "DD-MM-YY" && yy.length !== 2) return null;
   return t;
+}
+
+/** India Standard Time is UTC+05:30, with no daylight saving. */
+export const IST_OFFSET_MS = 5.5 * 3_600_000;
+
+/**
+ * An IST wall-clock time on a calendar date, as a true epoch instant.
+ *
+ * `dayUtcMidnight` is what `parseBankDate` returns. Null for an impossible
+ * time rather than a rolled-over one.
+ */
+export function istInstant(dayUtcMidnight: number, hhmmss: string): number | null {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(hhmmss.trim());
+  if (!m) return null;
+  const [h, min, sec] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
+  if (h > 23 || min > 59 || sec > 59) return null;
+  return dayUtcMidnight + ((h * 60 + min) * 60 + sec) * 1000 - IST_OFFSET_MS;
 }
