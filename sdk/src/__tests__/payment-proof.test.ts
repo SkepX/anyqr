@@ -213,3 +213,27 @@ describe("bank registry", () => {
       if (b.providerId !== null) expect(b.patterns.amount).not.toBe("");
   });
 });
+
+describe("payee binding strength", () => {
+  it("excludes a bank that proves only a merchant name", () => {
+    // Reported ICICI samples name "ZOMATO credited" rather than a VPA.
+    // Many shops share a name, and a name cannot be compared to the
+    // address the buyer encrypted into the order, so accepting it would
+    // mean resolving disputes on evidence any same-named shop could
+    // produce. Better to refuse the bank than to weaken the check.
+    const nameOnly = {
+      ...bankById("hdfc")!,
+      id: "nameonly",
+      providerId: "p_x",
+      payeeBinding: "name" as const,
+    };
+    expect(nameOnly.payeeBinding).not.toBe("vpa");
+    expect(banksReady().every((b) => b.payeeBinding === "vpa")).toBe(true);
+  });
+
+  it("never reports a bank as ready while its binding is unknown", () => {
+    for (const b of BANKS)
+      if (b.payeeBinding === "unknown")
+        expect(banksReady().map((x) => x.id)).not.toContain(b.id);
+  });
+});

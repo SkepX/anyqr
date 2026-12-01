@@ -23,6 +23,27 @@ import { z } from "zod";
 /** How a bank writes dates, since none of them agree. */
 export type BankDateFormat = "DD-MM-YY" | "DD-MM-YYYY" | "DD/MM/YYYY";
 
+/**
+ * How strongly a bank's alert identifies WHO was paid.
+ *
+ * Not a detail. HDFC names the payee's VPA, which is the shop's own
+ * identifier and the thing an order commits to. Reported samples of
+ * ICICI's alert name a MERCHANT INSTEAD ("ZOMATO credited"), and a
+ * merchant name is far weaker: many shops share one, and it cannot be
+ * compared to the address the buyer encrypted into the order.
+ *
+ * A bank that proves only the name cannot settle a dispute on its own.
+ * Saying so here means a merchant is told at onboarding, rather than a
+ * verifier quietly accepting a weaker match than it believes it has.
+ */
+export type PayeeBinding =
+  /** The payee's UPI id. Comparable to the order's own shop address. */
+  | "vpa"
+  /** Only a display name. Not sufficient alone; needs a second signal. */
+  | "name"
+  /** Not yet known, because no real alert has been seen. */
+  | "unknown";
+
 export interface BankProfile {
   /** Stable id, used in records and never shown to a user. */
   id: string;
@@ -51,6 +72,8 @@ export interface BankProfile {
     reference: string;
   };
   dateFormat: BankDateFormat;
+  /** What this bank's alert proves about the payee. See PayeeBinding. */
+  payeeBinding: PayeeBinding;
   /** Anything about this bank a reader should know. */
   notes?: string;
 }
@@ -79,9 +102,11 @@ const HDFC: BankProfile = {
     reference: String.raw`UPI transaction reference no\.:\s*(\d{12})`,
   },
   dateFormat: "DD-MM-YY",
+  payeeBinding: "vpa",
   notes:
-    "Carries no payment note, so binding is payee VPA plus an exact amount. " +
-    "The body's date has no time; the message header does.",
+    "Verified against real alerts. Carries no payment note, so binding is " +
+    "payee VPA plus an exact amount. The body's date has no time; the " +
+    "message header does.",
 };
 
 /**
@@ -107,7 +132,13 @@ const PENDING: readonly BankProfile[] = (
   providerId: null,
   patterns: { amount: "", payeeVpa: "", paidOn: "", reference: "" },
   dateFormat: "DD-MM-YY" as const,
-  notes: "No sample alert yet: patterns must be written against a real one.",
+  payeeBinding: "unknown" as const,
+  notes:
+    "No real alert seen. Published samples for these banks are synthetic, " +
+    "inconsistent, and mostly SMS rather than email -- one reported ICICI " +
+    "format names a MERCHANT rather than a VPA, which would not bind an " +
+    "order at all. Patterns written from those would fail during a dispute " +
+    "or, worse, match the wrong field. One real alert settles it.",
 }));
 
 export const BANKS: readonly BankProfile[] = [HDFC, ...PENDING];
@@ -115,9 +146,21 @@ export const BANKS: readonly BankProfile[] = [HDFC, ...PENDING];
 export const bankById = (id: string): BankProfile | undefined =>
   BANKS.find((b) => b.id === id);
 
-/** Banks a merchant can actually prove a payment with today. */
+/**
+ * Banks a merchant can actually settle a dispute with today.
+ *
+ * Requires a provider, real patterns, AND a payee binding strong enough
+ * to tie a payment to an order. A bank that proves only a merchant name
+ * is excluded: accepting it would mean resolving disputes on evidence
+ * that a shop with the same name could have produced.
+ */
 export const banksReady = (): readonly BankProfile[] =>
-  BANKS.filter((b) => b.providerId !== null && b.patterns.amount !== "");
+  BANKS.filter(
+    (b) =>
+      b.providerId !== null &&
+      b.patterns.amount !== "" &&
+      b.payeeBinding === "vpa",
+  );
 
 /** What a bank's provider hands back, before normalisation. */
 export const RawBankFields = z.object({
