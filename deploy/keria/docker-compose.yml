@@ -82,7 +82,15 @@ services:
       - wit2-data:/wit/2:ro
       - wit3-data:/wit/3:ro
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3901/spec.yaml >/dev/null"]
+      # 401 is a PASS. Every path on the admin interface requires a
+      # signed request -- signify's whole point is that the agent never
+      # holds a decryption key -- so an authenticated 200 is not
+      # something a healthcheck can produce. `curl -sf` treated the 401
+      # as failure and could never pass, reporting a working agent as
+      # unhealthy for as long as it ran. A status line at all proves
+      # KERIA is listening and routing, which is what this can honestly
+      # check; whether auth works is what e2e:keri is for.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3901/spec.yaml | grep -qE '^(200|401)$$'"]
       interval: 15s
       timeout: 10s
       retries: 10
