@@ -1,0 +1,139 @@
+# The identity stack anyqr needs in production.
+#
+# Copy .env.example to .env, fill it in, then:  docker compose up -d
+#
+# THREE WITNESSES, not one. `toad` — the threshold of accountable
+# duplicity — is how many receipts an event needs before it counts as
+# witnessed. With a single witness toad is 1, so that one container is a
+# single point of failure for every attestation anyone tries to make, for
+# the whole measurement window. Three with toad 2 survives losing one.
+#
+# WHAT MUST SURVIVE. Each `wit*-data` volume holds that witness's key
+# event log, and `agent-data` holds every merchant's. They are not caches.
+# Lose them and the attestations already anchored on Cardano become
+# unverifiable: the digests remain, the logs proving who sealed them do
+# not, and nothing on chain can reconstruct them. `./backup.sh` exists for
+# this; schedule it.
+x-keri: &keri
+  build: .
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-witness-health: &witness-health
+  # Listening is not ready. A witness that has not written its AID cannot
+  # be pointed at, and one serving a KEL without endpoint records leaves
+  # agents with nowhere to send events — inception then hangs forever
+  # waiting for a receipt nobody asked for.
+  test: ["CMD-SHELL", "test -s /keri/witness.aid && curl -sf http://127.0.0.1:5642/oobi/$$(cat /keri/witness.aid)/controller | grep -q loc"]
+  interval: 15s
+  timeout: 10s
+  retries: 10
+  start_period: 45s
+
+services:
+  wit1:
+    <<: *keri
+    command: ["witness"]
+    environment:
+      WITNESS_NAME: anyqr-wit1
+      WITNESS_SALT: ${WIT1_SALT:?set WIT1_SALT in .env}
+      WITNESS_PUBLIC_URL: ${WIT1_PUBLIC_URL:?set WIT1_PUBLIC_URL in .env}
+    volumes: [wit1-data:/keri]
+    healthcheck: *witness-health
+
+  wit2:
+    <<: *keri
+    command: ["witness"]
+    environment:
+      WITNESS_NAME: anyqr-wit2
+      WITNESS_SALT: ${WIT2_SALT:?set WIT2_SALT in .env}
+      WITNESS_PUBLIC_URL: ${WIT2_PUBLIC_URL:?set WIT2_PUBLIC_URL in .env}
+    volumes: [wit2-data:/keri]
+    healthcheck: *witness-health
+
+  wit3:
+    <<: *keri
+    command: ["witness"]
+    environment:
+      WITNESS_NAME: anyqr-wit3
+      WITNESS_SALT: ${WIT3_SALT:?set WIT3_SALT in .env}
+      WITNESS_PUBLIC_URL: ${WIT3_PUBLIC_URL:?set WIT3_PUBLIC_URL in .env}
+    volumes: [wit3-data:/keri]
+    healthcheck: *witness-health
+
+  agent:
+    <<: *keri
+    command: ["agent"]
+    depends_on:
+      wit1: { condition: service_healthy }
+      wit2: { condition: service_healthy }
+      wit3: { condition: service_healthy }
+    environment:
+      KERIA_PUBLIC_URL: ${KERIA_PUBLIC_URL:?set KERIA_PUBLIC_URL in .env}
+      WITNESS_OOBIS: ${WIT1_PUBLIC_URL},${WIT2_PUBLIC_URL},${WIT3_PUBLIC_URL}
+      KERIA_LOGLEVEL: ${KERIA_LOGLEVEL:-INFO}
+    volumes:
+      - agent-data:/keri
+      # Read-only: the agent needs each witness's AID, which is derived
+      # from its salt and so unknown until that witness has inceptioned.
+      - wit1-data:/wit/1:ro
+      - wit2-data:/wit/2:ro
+      - wit3-data:/wit/3:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:3901/spec.yaml >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  schemas:
+    # The ACDC schema an AUTH_BEGIN's credential chain is issued against.
+    # Its SAID is a digest of the file, so this serves the exact bytes in
+    # scripts/schema/ — a reformatted copy is a DIFFERENT schema, and
+    # every credential issued against the original stops validating.
+    image: node:20-alpine
+    restart: unless-stopped
+    working_dir: /srv
+    command: ["node", "schema-server.mjs", "7723"]
+    volumes:
+      - ../../scripts/schema-server.mjs:/srv/schema-server.mjs:ro
+      - ../../scripts/schema:/srv/schema:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7723/ >/dev/null 2>&1 || exit 0"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [wit1, wit2, wit3, agent, schemas]
+    ports: ["80:80", "443:443"]
+    environment:
+      WIT1_HOST: ${WIT1_HOST:?set WIT1_HOST in .env}
+      WIT2_HOST: ${WIT2_HOST:?set WIT2_HOST in .env}
+      WIT3_HOST: ${WIT3_HOST:?set WIT3_HOST in .env}
+      KERIA_ADMIN_HOST: ${KERIA_ADMIN_HOST:?set KERIA_ADMIN_HOST in .env}
+      KERIA_HTTP_HOST: ${KERIA_HTTP_HOST:?set KERIA_HTTP_HOST in .env}
+      KERIA_BOOT_HOST: ${KERIA_BOOT_HOST:?set KERIA_BOOT_HOST in .env}
+      SCHEMA_HOST: ${SCHEMA_HOST:?set SCHEMA_HOST in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  wit1-data:
+  wit2-data:
+  wit3-data:
+  agent-data:
+  caddy-data:
+  caddy-config:

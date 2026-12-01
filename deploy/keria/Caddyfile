@@ -1,0 +1,68 @@
+# TLS for the identity stack. A browser on https cannot talk to a
+# plain-http agent, so every one of these needs a certificate — Caddy
+# gets them from Let's Encrypt automatically, provided each hostname
+# already resolves to this machine.
+#
+# Separate hostnames rather than paths: KERIA's three ports are three
+# different audiences. Admin (3901) is the signed client API, http (3902)
+# is agent-to-agent traffic, and boot (3903) creates agents. Keeping them
+# apart means boot can be firewalled later without touching the others.
+
+{$WIT1_HOST} {
+	reverse_proxy wit1:5642
+}
+
+{$WIT2_HOST} {
+	reverse_proxy wit2:5642
+}
+
+{$WIT3_HOST} {
+	reverse_proxy wit3:5642
+}
+
+{$KERIA_ADMIN_HOST} {
+	# The browser talks here, so it needs CORS. signify-ts signs every
+	# request, so these headers admit requests, not authority.
+	@cors_preflight method OPTIONS
+	handle @cors_preflight {
+		header {
+			Access-Control-Allow-Origin "{http.request.header.Origin}"
+			Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+			Access-Control-Allow-Headers "*"
+			Access-Control-Max-Age "3600"
+		}
+		respond "" 204
+	}
+	header {
+		Access-Control-Allow-Origin "{http.request.header.Origin}"
+		Access-Control-Expose-Headers "*"
+	}
+	reverse_proxy agent:3901
+}
+
+{$KERIA_HTTP_HOST} {
+	reverse_proxy agent:3902
+}
+
+{$KERIA_BOOT_HOST} {
+	# Creating an agent. Worth rate limiting or restricting by source
+	# once the merchant set is known — every call here makes a new agent.
+	@cors_preflight method OPTIONS
+	handle @cors_preflight {
+		header {
+			Access-Control-Allow-Origin "{http.request.header.Origin}"
+			Access-Control-Allow-Methods "POST, OPTIONS"
+			Access-Control-Allow-Headers "*"
+		}
+		respond "" 204
+	}
+	header Access-Control-Allow-Origin "{http.request.header.Origin}"
+	reverse_proxy agent:3903
+}
+
+{$SCHEMA_HOST} {
+	# Served to any resolver: a schema is public by design, and a
+	# verifier that cannot fetch it cannot check a credential chain.
+	header Access-Control-Allow-Origin "*"
+	reverse_proxy schemas:7723
+}
