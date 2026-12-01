@@ -26,7 +26,7 @@ x-witness-health: &witness-health
   # be pointed at, and one serving a KEL without endpoint records leaves
   # agents with nowhere to send events — inception then hangs forever
   # waiting for a receipt nobody asked for.
-  test: ["CMD-SHELL", "test -s /keri/witness.aid && curl -sf http://127.0.0.1:5642/oobi/$$(cat /keri/witness.aid)/controller | grep -q loc"]
+  test: ["CMD-SHELL", "test -s $$KERI_DIR/witness.aid && curl -sf http://127.0.0.1:5642/oobi/$$(cat $$KERI_DIR/witness.aid)/controller | grep -q /loc/scheme"]
   interval: 15s
   timeout: 10s
   retries: 10
@@ -40,7 +40,7 @@ services:
       WITNESS_NAME: anyqr-wit1
       WITNESS_SALT: ${WIT1_SALT:?set WIT1_SALT in .env}
       WITNESS_PUBLIC_URL: ${WIT1_PUBLIC_URL:?set WIT1_PUBLIC_URL in .env}
-    volumes: [wit1-data:/keri]
+    volumes: [wit1-data:/usr/local/var/keri]
     healthcheck: *witness-health
 
   wit2:
@@ -50,7 +50,7 @@ services:
       WITNESS_NAME: anyqr-wit2
       WITNESS_SALT: ${WIT2_SALT:?set WIT2_SALT in .env}
       WITNESS_PUBLIC_URL: ${WIT2_PUBLIC_URL:?set WIT2_PUBLIC_URL in .env}
-    volumes: [wit2-data:/keri]
+    volumes: [wit2-data:/usr/local/var/keri]
     healthcheck: *witness-health
 
   wit3:
@@ -60,7 +60,7 @@ services:
       WITNESS_NAME: anyqr-wit3
       WITNESS_SALT: ${WIT3_SALT:?set WIT3_SALT in .env}
       WITNESS_PUBLIC_URL: ${WIT3_PUBLIC_URL:?set WIT3_PUBLIC_URL in .env}
-    volumes: [wit3-data:/keri]
+    volumes: [wit3-data:/usr/local/var/keri]
     healthcheck: *witness-health
 
   agent:
@@ -75,7 +75,7 @@ services:
       WITNESS_OOBIS: ${WIT1_PUBLIC_URL},${WIT2_PUBLIC_URL},${WIT3_PUBLIC_URL}
       KERIA_LOGLEVEL: ${KERIA_LOGLEVEL:-INFO}
     volumes:
-      - agent-data:/keri
+      - agent-data:/usr/local/var/keri
       # Read-only: the agent needs each witness's AID, which is derived
       # from its salt and so unknown until that witness has inceptioned.
       - wit1-data:/wit/1:ro

@@ -25,7 +25,7 @@ case "$ROLE" in
     # keeps the compose file free of ordering hacks, and failing loudly
     # beats starting an agent that names a witness nobody can resolve.
     IFS=',' read -ra WIT_URLS <<< "$WITNESS_OOBIS"
-    : > /keri/witnesses.txt
+    : > "${KERI_DIR}/witnesses.txt"
     IURLS=""
     IDX=0
     for URL in "${WIT_URLS[@]}"; do
@@ -47,14 +47,14 @@ case "$ROLE" in
       echo "witness ${IDX}: ${AID}"
       # Printed so the operator can paste them into the app's
       # KERI_WITNESSES without digging them out of a volume.
-      echo "${AID}" >> /keri/witnesses.txt
+      echo "${AID}" >> "${KERI_DIR}/witnesses.txt"
     done
 
-    mkdir -p /keri/conf
+    mkdir -p "${KERI_DIR}/conf"
     # `curls` is what this agent advertises as its own address; `iurls`
     # are OOBIs resolved at startup, which is what lets an identifier
     # name these witnesses without each client resolving them first.
-    cat > /keri/conf/keria.json <<JSON
+    cat > "${KERI_DIR}/conf/keria.json" <<JSON
 { "dt": "2026-01-01T00:00:00.000000+00:00",
   "keria": { "dt": "2026-01-01T00:00:00.000000+00:00",
              "curls": ["${KERIA_PUBLIC_URL%/}/"] },
@@ -64,7 +64,7 @@ JSON
 
     echo "==> keria admin/3901 http/3902 boot/3903"
     exec keria start \
-      --config-dir /keri/conf \
+      --config-dir "${KERI_DIR}/conf" \
       --config-file keria \
       --loglevel "${KERIA_LOGLEVEL:-INFO}"
     ;;

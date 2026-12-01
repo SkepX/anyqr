@@ -60,18 +60,28 @@ with habbing.openHby(name=NAME, base="", temp=False, salt=SALT.encode()) as hby:
     stamp = help.nowIso8601()
     msgs = bytearray()
     msgs.extend(hab.makeEndRole(eid=hab.pre, role=kering.Roles.controller, stamp=stamp))
-    msgs.extend(hab.makeLocScheme(url=PUBLIC_HTTP + "/", scheme="http", stamp=stamp))
+    # The scheme MUST match the URL's own scheme. keripy's /loc/scheme
+    # handler compares them and, when they disagree, discards the reply
+    # without raising -- so a https:// url declared as "http" leaves no
+    # loc record, no error, and a witness whose OOBI tells nobody where
+    # to reach it. Inception against it then hangs waiting for a receipt
+    # that was never asked for. Measured: https+http stores nothing,
+    # https+https and http+http both store.
+    http_scheme = "https" if PUBLIC_HTTP.startswith("https://") else "http"
+    msgs.extend(hab.makeLocScheme(url=PUBLIC_HTTP + "/", scheme=http_scheme, stamp=stamp))
     if PUBLIC_TCP:
         msgs.extend(hab.makeLocScheme(url=PUBLIC_TCP + "/", scheme="tcp", stamp=stamp))
     hab.psr.parse(ims=bytearray(msgs))
 
-    recorded = hby.db.locs.get(keys=(hab.pre, "http"))
+    recorded = hby.db.locs.get(keys=(hab.pre, http_scheme))
     print(f"endpoint: {recorded.url if recorded else '(none)'}", flush=True)
 
     # Written where the other services and the operator can read it: the
     # AID is needed in the app's KERI_WITNESSES and in KERIA's iurls, and
     # it is derived from the salt rather than chosen.
-    with open("/keri/witness.aid", "w", encoding="utf-8") as fh:
+    aid_path = os.path.join(os.environ.get("KERI_DIR", "/usr/local/var/keri"),
+                            "witness.aid")
+    with open(aid_path, "w", encoding="utf-8") as fh:
         fh.write(hab.pre)
     print(f"\nWITNESS AID: {hab.pre}", flush=True)
     print(f"OOBI: {PUBLIC_HTTP}/oobi/{hab.pre}/controller", flush=True)

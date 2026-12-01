@@ -87,7 +87,8 @@ them and every attestation ever anchored becomes unverifiable — the
 digests stay on Cardano, but the logs proving who sealed them are gone,
 and nothing on chain can reconstruct them.
 
-`./backup.sh` snapshots all four. It uses `mdb_copy` where it finds a
+The volumes mount at `/usr/local/var/keri`, which is where keripy's
+Filer actually writes — not a preference. `./backup.sh` snapshots all four. It uses `mdb_copy` where it finds a
 database, because copying a live LMDB file can capture a torn write that
 looks fine until the day you restore it. Schedule it, and verify one:
 

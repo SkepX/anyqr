@@ -29,9 +29,16 @@ RUN apt-get update \
 # The KERI databases live here. They are NOT a cache: losing them loses
 # the key event logs, and every attestation ever anchored against them
 # becomes unverifiable. Mount a persistent, backed-up volume.
-ENV KERI_HOME=/keri
-VOLUME ["/keri"]
-WORKDIR /keri
+#
+# THIS PATH IS NOT A CHOICE. keripy's Filer resolves its head directory
+# to a compiled-in /usr/local/var + /keri and does not read KERI_HOME --
+# that variable was set here and honoured by nothing. Mounting the
+# volume anywhere else leaves db/, ks/, reg/ and mbx/ on the container's
+# writable layer, where they look fine until the container is replaced
+# and every key event log is gone. The volume held only witness.aid.
+ENV KERI_DIR=/usr/local/var/keri
+VOLUME ["/usr/local/var/keri"]
+WORKDIR /usr/local/var/keri
 
 COPY bootstrap.py /opt/anyqr/bootstrap.py
 COPY entrypoint.sh /opt/anyqr/entrypoint.sh
