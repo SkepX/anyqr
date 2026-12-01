@@ -11,8 +11,20 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 ARG KERIA_VERSION=0.4.0
-RUN pip install --no-cache-dir "keria==${KERIA_VERSION}" \
- && pip install --no-cache-dir "lmdb==1.4.1"
+# py-lmdb 1.4.1 ships no wheel for this image, so it builds from source,
+# and its bundled-liblmdb step shells out to `patch` -- which
+# python:*-slim does not carry. The failure is `sh: 1: /usr/bin/patch:
+# not found` from inside a pyproject hook, which names neither lmdb nor
+# the real missing package, so it reads like the pin itself is broken.
+#
+# The toolchain is installed for the build and purged in the same layer,
+# so it is not in the finished image and does not grow it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential patch \
+ && pip install --no-cache-dir "keria==${KERIA_VERSION}" \
+ && pip install --no-cache-dir "lmdb==1.4.1" \
+ && apt-get purge -y --auto-remove build-essential patch \
+ && rm -rf /var/lib/apt/lists/*
 
 # The KERI databases live here. They are NOT a cache: losing them loses
 # the key event logs, and every attestation ever anchored against them
