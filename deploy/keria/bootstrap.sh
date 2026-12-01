@@ -52,7 +52,12 @@ command -v node >/dev/null && {
 echo "  $said"
 
 say "5/6  starting"
-docker compose up -d
+# --build, always. bootstrap.py and the entrypoint are COPYed into the
+# image, so a plain `up -d` silently reuses the old ones: compose-level
+# changes like a volume path take effect while the code inside the
+# container does not, and the result is a half-applied fix that looks
+# like the fix did not work. Rebuilding is cheap -- the layers cache.
+docker compose up -d --build
 echo "  waiting for the three witnesses to receipt their own inception..."
 for i in $(seq 1 40); do
   up=$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null \
