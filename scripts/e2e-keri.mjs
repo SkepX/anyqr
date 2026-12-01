@@ -233,10 +233,30 @@ if (WITNESS_URL) {
     .then((r) => (r.ok ? r.text() : null))
     .catch(() => null);
   check("third party: the witness serves this AID's KEL", !!raw && raw.includes(anchored.aid));
+  // The witnesses this run was configured with, not a hardcoded one. This
+  // used to grep for a specific AID left over from a local dev stack, so
+  // the check failed against every other deployment while reporting
+  // something that sounded like a receipting fault.
+  const configured = (process.env.KERI_WITNESSES ?? "")
+    .split(",")
+    .map((w) => w.trim())
+    .filter(Boolean);
+  const named = configured.filter((w) => raw?.includes(w));
   check(
-    "third party: the KEL names the witness, so it was receipted",
-    !!raw && raw.includes("BBilc4-L3tFUnfM_wJr4S4OJanAv_VmF_dJNN6vkf2Ha"),
+    "third party: the KEL names a configured witness, so it was receipted",
+    named.length > 0,
+    configured.length
+      ? `none of ${configured.length} configured witnesses appear in the KEL`
+      : "KERI_WITNESSES is unset, so there is nothing to check",
   );
+  // toad is a majority, so a KEL naming only one of three is under-witnessed
+  // even though the check above passes.
+  if (configured.length > 1)
+    check(
+      "third party: the KEL names a majority of them",
+      named.length >= Math.floor(configured.length / 2) + 1,
+      `only ${named.length} of ${configured.length} named`,
+    );
   // The witness's OOBI serves the KEL as a CESR stream of concatenated
   // events. Finding our digest in it is finding the seal.
   check(
@@ -291,9 +311,7 @@ if (prepared.isOk()) {
   console.log(`[attest via prepare] ${txHash2}`);
   console.log(`         ${scanTx(txHash2)}\n`);
 
-  const rows2 = await bf(`/txs/${txHash2}/metadata`);
-  const labels2 = {};
-  for (const row of rows2 ?? []) labels2[String(row.label)] = row.json_metadata;
+  const labels2 = (await txMetadata(txHash2)) ?? {};
   const anchored2 = parseIdentityMetadata(txHash2, labels2);
 
   check("prepare: reads back off the chain", anchored2 !== null);
@@ -352,9 +370,7 @@ if (qPrepared.isOk()) {
   console.log(`[quote] ${qHash}`);
   console.log(`        ${scanTx(qHash)}\n`);
 
-  const qRows = await bf(`/txs/${qHash}/metadata`);
-  const qLabels = {};
-  for (const row of qRows ?? []) qLabels[String(row.label)] = row.json_metadata;
+  const qLabels = (await txMetadata(qHash)) ?? {};
   const quoted = parseQuoteMetadata(qHash, qLabels);
 
   check("quote: reads back off the chain", quoted !== null);
