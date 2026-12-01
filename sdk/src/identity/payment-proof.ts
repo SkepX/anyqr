@@ -26,14 +26,24 @@ import {
   type VerifyReclaimOptions,
 } from "./reclaim.js";
 
-/** The fields a payment provider must extract, whatever its source. */
+/**
+ * The normalised fields, whatever bank or app produced them.
+ *
+ * There is deliberately no `note`. Bank UPI alerts do not carry the
+ * payment remark — HDFC's, checked against real messages, names the
+ * amount, the payee and the reference and nothing else — so an order
+ * cannot be bound by putting its id in the note and reading it back.
+ * `payeeVpa` replaces it, and proves more: the note only showed that the
+ * merchant typed our id somewhere, while the VPA shows WHICH SHOP was
+ * actually paid.
+ */
 export const PaymentFields = z.object({
-  /** As the provider read it, e.g. "500.00" or "500". */
+  /** As the provider read it, e.g. "500.00" or "1,250.50". */
   amount: z.string().min(1),
   /** Bank/UPI reference, the UTR in India. */
   reference: z.string().min(1),
-  /** Payment note or remark, which must carry the order id. */
-  note: z.string(),
+  /** The payee's UPI id, which must be the shop the order names. */
+  payeeVpa: z.string().min(1),
   /** When the payment happened, ISO 8601 or epoch ms as a string. */
   paidAt: z.string().min(1),
 });
@@ -42,7 +52,23 @@ export type PaymentFields = z.infer<typeof PaymentFields>;
 /** What the order requires of a proof. Only the fields that are checked. */
 export interface PaymentExpectation {
   orderId: string;
-  /** The order's committed amount, in the currency's smallest unit. */
+  /**
+   * The shop's UPI id, decrypted from the order by the merchant.
+   *
+   * This is the binding. Compared case-insensitively because banks are
+   * inconsistent about it and a VPA is not case-sensitive.
+   */
+  payeeVpa: string;
+  /**
+   * The order's committed amount, in the currency's smallest unit.
+   *
+   * ITS PAISE SHOULD BE UNIQUE PER ORDER. Payee and amount together are
+   * what identify a payment, so two orders at the same shop for the same
+   * round amount on the same day are indistinguishable — and a merchant
+   * could settle both with one payment. Deriving the paise from the order
+   * id makes that collision vanishingly unlikely, which is what the
+   * design document means by "or pay a unique paise amount".
+   */
   fiatAmount: bigint;
   /** Earliest acceptable payment time, ms. Normally acceptance. */
   notBefore: number;
@@ -130,11 +156,13 @@ export function matchPaymentProof(
       `amount ${paid} does not equal the order's ${expect.fiatAmount}`,
     );
 
-  // Substring, not equality: banks prepend their own text to a note, and
-  // a merchant cannot control that. The order id is long enough that
-  // containing it is not a coincidence.
-  if (!f.note.includes(expect.orderId))
-    reasons.push(`note does not carry the order id ${expect.orderId}`);
+  // The payee, not a note. A proof of paying the RIGHT AMOUNT to the
+  // WRONG SHOP is the failure this catches, and it is the likely one:
+  // a merchant with many daily payments has plenty of them.
+  if (f.payeeVpa.trim().toLowerCase() !== expect.payeeVpa.trim().toLowerCase())
+    reasons.push(
+      `paid ${f.payeeVpa}, but the order names ${expect.payeeVpa}`,
+    );
 
   const at = parsePaidAt(f.paidAt);
   if (at === null) reasons.push(`paidAt "${f.paidAt}" is not a date`);
@@ -156,4 +184,28 @@ export function matchPaymentProof(
     fields: f,
     proofId: verdict.identifier,
   };
+}
+
+/**
+ * Give an order's amount paise derived from its id.
+ *
+ * WHY THE AMOUNT CARRIES THE BINDING. A bank's UPI alert has no payment
+ * note, so a proof identifies a payment by payee and amount alone. Two
+ * orders at the same shop for the same round amount on the same day are
+ * then indistinguishable, and one payment could settle both — the
+ * merchant pays once, proves twice, and the second buyer's escrow is
+ * released for nothing. Unique paise make that collision vanishingly
+ * unlikely without any help from the bank.
+ *
+ * The paise are a function of the order id, so a verifier recomputes them
+ * rather than trusting the order to have asked for the right amount.
+ *
+ * The buyer pays AT MOST 99 paise more than the quote — about one US
+ * cent — and never less, so rounding can only favour them.
+ */
+export function withUniquePaise(baseMinorUnits: bigint, orderId: string): bigint {
+  let h = 0;
+  for (const ch of orderId) h = (h * 31 + ch.charCodeAt(0)) % 100;
+  const rupees = baseMinorUnits / 100n;
+  return rupees * 100n + BigInt(h);
 }

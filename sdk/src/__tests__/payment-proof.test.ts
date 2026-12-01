@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { parseMinorUnits, parsePaidAt, matchPaymentProof } from "../index.js";
+import {
+  parseMinorUnits,
+  parsePaidAt,
+  matchPaymentProof,
+  withUniquePaise,
+  parseBankDate,
+  bankById,
+  banksReady,
+  BANKS,
+} from "../index.js";
 
 /**
  * The amount parser decides every dispute, so its failure mode matters
@@ -56,16 +65,21 @@ describe("parsePaidAt", () => {
  */
 describe("matchPaymentProof", () => {
   const ORDER = "anyqr-7f3a9c";
+  const SHOP = "chaiwala@okaxis";
   const expectation = {
     orderId: ORDER,
-    fiatAmount: 50_000n,
+    payeeVpa: SHOP,
+    fiatAmount: 50_037n,
     notBefore: Date.parse("2026-12-01T14:00:00Z"),
     notAfter: Date.parse("2026-12-01T15:00:00Z"),
   };
+  // 500.37, not 500.00: the paise are derived from the order so that
+  // payee+amount identifies ONE order rather than every order that shop
+  // settled that day for a round number.
   const good = {
-    amount: "500.00",
+    amount: "500.37",
     reference: "412345678901",
-    note: `UPI/${ORDER}/payment`,
+    payeeVpa: SHOP,
     paidAt: "2026-12-01T14:32:00Z",
   };
   // The proof's own cryptography is verifyReclaimProof's job and is
@@ -84,24 +98,28 @@ describe("matchPaymentProof", () => {
 
   it("reports a wrong amount", () => {
     expect(reasonsFor({ ...good, amount: "499.00" })).toMatch(
-      /does not equal the order's 50000/,
+      /does not equal the order's 50037/,
     );
   });
 
-  it("accepts a note the bank prefixed, since merchants cannot control that", () => {
-    expect(reasonsFor({ ...good, note: `Sent via UPI ref ${ORDER} ok` })).not.toMatch(
-      /order id/,
+  it("catches the right amount paid to the WRONG SHOP", () => {
+    // The likely failure, not an exotic one: a merchant with many daily
+    // payments has plenty of valid proofs of paying someone else.
+    expect(reasonsFor({ ...good, payeeVpa: "someoneelse@okhdfcbank" })).toMatch(
+      /but the order names chaiwala@okaxis/,
     );
   });
 
-  it("reports a note missing the order id", () => {
-    expect(reasonsFor({ ...good, note: "UPI/payment" })).toMatch(/order id/);
+  it("ignores VPA case, which banks are inconsistent about", () => {
+    expect(reasonsFor({ ...good, payeeVpa: "ChaiWala@OkAxis" })).not.toMatch(
+      /order names/,
+    );
   });
 
-  it("reports a note carrying a DIFFERENT order's id", () => {
-    expect(reasonsFor({ ...good, note: "UPI/anyqr-000000/payment" })).toMatch(
-      /order id/,
-    );
+  it("catches a near-miss amount, since paise are the binding", () => {
+    // 500.00 against an order of 500.37 is a DIFFERENT payment, and the
+    // whole point of deriving paise is that this must not pass.
+    expect(reasonsFor({ ...good, amount: "500.00" })).toMatch(/does not equal/);
   });
 
   it("reports a payment made before the order existed", () => {
@@ -117,7 +135,7 @@ describe("matchPaymentProof", () => {
   });
 
   it("reports missing fields rather than treating them as empty", () => {
-    expect(reasonsFor({ amount: "500.00" })).toMatch(/not usable/);
+    expect(reasonsFor({ amount: "500.37" })).toMatch(/not usable/);
   });
 
   it("says so when reuse could not be ruled out", () => {
@@ -129,5 +147,69 @@ describe("matchPaymentProof", () => {
     const m = run(good, new Set<string>());
     expect(m.ok).toBe(false);
     expect(m.fields).toEqual(good);
+  });
+});
+
+describe("withUniquePaise", () => {
+  it("is deterministic for an order", () => {
+    expect(withUniquePaise(50_000n, "7f3a9c2b1d4e5f60")).toBe(
+      withUniquePaise(50_000n, "7f3a9c2b1d4e5f60"),
+    );
+  });
+
+  it("gives different orders different paise", () => {
+    const a = withUniquePaise(50_000n, "7f3a9c2b1d4e5f60");
+    const b = withUniquePaise(50_000n, "0011223344556677");
+    expect(a).not.toBe(b);
+  });
+
+  it("never charges the buyer less than the quote", () => {
+    for (const id of ["aa", "bb", "7f3a9c2b1d4e5f60", "0000000000000000"]) {
+      const out = withUniquePaise(50_000n, id);
+      expect(out).toBeGreaterThanOrEqual(50_000n);
+      expect(out).toBeLessThan(50_100n);
+    }
+  });
+});
+
+describe("parseBankDate", () => {
+  it("reads HDFC's DD-MM-YY", () => {
+    expect(parseBankDate("08-10-26", "DD-MM-YY")).toBe(
+      Date.UTC(2026, 9, 8),
+    );
+  });
+
+  it("refuses a date that does not exist", () => {
+    // Date.UTC rolls 31 February into March rather than failing, and a
+    // wrong date passes the "inside the window" check for a wrong reason.
+    expect(parseBankDate("31-02-26", "DD-MM-YY")).toBeNull();
+    expect(parseBankDate("00-10-26", "DD-MM-YY")).toBeNull();
+    expect(parseBankDate("08-13-26", "DD-MM-YY")).toBeNull();
+  });
+
+  it("refuses what it cannot read rather than guessing", () => {
+    expect(parseBankDate("8 Oct 2026", "DD-MM-YY")).toBeNull();
+    expect(parseBankDate("", "DD-MM-YY")).toBeNull();
+  });
+});
+
+describe("bank registry", () => {
+  it("lists HDFC with patterns written against real alerts", () => {
+    const hdfc = bankById("hdfc")!;
+    expect(hdfc.patterns.amount).toContain("is debited");
+    expect(hdfc.patterns.reference).toContain("UPI transaction reference");
+  });
+
+  it("reports banks with no provider as not ready, rather than hiding them", () => {
+    // A merchant on an unsupported bank should learn that at onboarding,
+    // not when they are trying to prove a payment during a dispute.
+    const ready = banksReady().map((b) => b.id);
+    expect(ready).not.toContain("icici");
+    expect(BANKS.map((b) => b.id)).toContain("icici");
+  });
+
+  it("has no bank claiming a provider without patterns", () => {
+    for (const b of BANKS)
+      if (b.providerId !== null) expect(b.patterns.amount).not.toBe("");
   });
 });
