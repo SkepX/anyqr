@@ -75,7 +75,7 @@ say "6/6  witness AIDs — these go in the app's environment"
 # Derived from the salts, never chosen, so they cannot be written down
 # ahead of time.
 for w in wit1 wit2 wit3; do
-  aid=$(docker compose exec -T "$w" cat /keri/witness.aid 2>/dev/null || echo "(not ready)")
+  aid=$(docker compose exec -T "$w" sh -c "cat \$KERI_DIR/witness.aid" 2>/dev/null || echo "(not ready)")
   printf '  %-5s %s\n' "$w" "$aid"
 done
 

@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 
 const PORT = Number(process.argv[2] ?? process.env.SCHEMA_PORT ?? 7723);
+const HOST = process.env.SCHEMA_HOST_BIND ?? "127.0.0.1";
 const DIR = new URL("./schema/", import.meta.url).pathname;
 
 const schemas = new Map();
@@ -37,7 +38,12 @@ createServer((req, res) => {
   }
   res.writeHead(200, { "content-type": "application/schema+json" });
   res.end(body);
-}).listen(PORT, "127.0.0.1", () => {
-  console.log(`schema server on http://127.0.0.1:${PORT}`);
+// HOST, not loopback. Bound to 127.0.0.1 this answers only callers
+// inside its own container, so Caddy -- a different container -- gets
+// connection refused and serves 502 while the server logs look
+// perfectly healthy. Locally the default stays loopback, because a
+// dev box should not publish a port to its network uninvited.
+}).listen(PORT, HOST, () => {
+  console.log(`schema server on http://${HOST}:${PORT}`);
   for (const said of schemas.keys()) console.log(`  /oobi/${said}`);
 });
