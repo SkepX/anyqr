@@ -22,9 +22,45 @@ const PIX_KEY = "padaria.do.bairro+pagamentos@exemplo.com.br";
 describe("keys", () => {
   it("is the 128-hex x||y the datum and identity record specify", () => {
     expect(merchant.publicKeyHex).toMatch(/^[0-9a-f]{128}$/);
-    // No 0x04 prefix: that is what distinguishes this from a raw
-    // uncompressed point, and getting it wrong breaks key agreement.
-    expect(merchant.publicKeyHex.startsWith("04")).toBe(false);
+    // LENGTH is what proves the prefix was dropped: an uncompressed point
+    // with its 0x04 still attached is 130 hex characters, not 128.
+    //
+    // This used to assert the string does not START with "04", on a
+    // RANDOM key. After the prefix is stripped the first byte is x[0],
+    // which is 0x04 about once in 256 keys — so the test failed on
+    // roughly 0.4% of runs against perfectly valid output, and would send
+    // whoever hit it looking for a bug in working key derivation.
+    expect(merchant.publicKeyHex).toHaveLength(128);
+  });
+
+  it("drops the 0x04 prefix even when x itself begins with 0x04", () => {
+    // The case the old random assertion mistook for a failure. Derived,
+    // not random, so it exercises that byte deliberately rather than
+    // once in 256 runs.
+    let withLeading04: string | null = null;
+    for (let i = 0; i < 4096 && withLeading04 === null; i++) {
+      const k = eciesKeysFromEntropy(
+        new TextEncoder().encode(`prefix-probe-${i}`),
+      );
+      if (k.publicKeyHex.startsWith("04")) withLeading04 = k.publicKeyHex;
+    }
+    if (withLeading04 === null) return; // vanishingly unlikely; nothing to assert
+    expect(withLeading04).toHaveLength(128);
+    expect(
+      decryptAsMerchant(
+        encryptForMerchant("works anyway", withLeading04),
+        // Re-derive the matching secret for whichever key we found.
+        (() => {
+          for (let i = 0; i < 4096; i++) {
+            const k = eciesKeysFromEntropy(
+              new TextEncoder().encode(`prefix-probe-${i}`),
+            );
+            if (k.publicKeyHex === withLeading04) return k.secretKeyHex;
+          }
+          throw new Error("unreachable");
+        })(),
+      ),
+    ).toBe("works anyway");
   });
 
   it("derives the same public key from the secret every time", () => {

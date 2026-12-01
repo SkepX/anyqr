@@ -115,7 +115,7 @@ describe("action encoding", () => {
  * buyer a fee.
  */
 describe("resolverSet", () => {
-  const base = { adminPkh: "33".repeat(28) } as never;
+  const base = { adminPkh: "33".repeat(28) } as unknown as Parameters<typeof resolverSet>[0];
 
   it("defaults to a 1-of-1 over adminPkh", () => {
     const s = resolverSet(base);
@@ -125,7 +125,7 @@ describe("resolverSet", () => {
 
   it("passes a well-formed 2-of-3 through", () => {
     const keys = ["33".repeat(28), "44".repeat(28), "55".repeat(28)];
-    const s = resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as never);
+    const s = resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as Parameters<typeof resolverSet>[0]);
     expect(s.threshold).toBe(2);
     expect(s.keys).toHaveLength(3);
   });
@@ -133,27 +133,27 @@ describe("resolverSet", () => {
   it("refuses a repeated key, which makes a 1-of-N read as an N-of-M", () => {
     const keys = ["33".repeat(28), "33".repeat(28), "44".repeat(28)];
     expect(() =>
-      resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as never),
+      resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as Parameters<typeof resolverSet>[0]),
     ).toThrow(/distinct/);
   });
 
   it("refuses a threshold of zero, which an unsigned Resolve would satisfy", () => {
     const keys = ["33".repeat(28), "44".repeat(28)];
     expect(() =>
-      resolverSet({ ...base, resolvers: { keys, threshold: 0 } } as never),
+      resolverSet({ ...base, resolvers: { keys, threshold: 0 } } as Parameters<typeof resolverSet>[0]),
     ).toThrow(/outside/);
   });
 
   it("refuses a threshold nobody can reach", () => {
     const keys = ["33".repeat(28), "44".repeat(28)];
     expect(() =>
-      resolverSet({ ...base, resolvers: { keys, threshold: 3 } } as never),
+      resolverSet({ ...base, resolvers: { keys, threshold: 3 } } as Parameters<typeof resolverSet>[0]),
     ).toThrow(/outside/);
   });
 
   it("refuses an empty set", () => {
     expect(() =>
-      resolverSet({ ...base, resolvers: { keys: [], threshold: 1 } } as never),
+      resolverSet({ ...base, resolvers: { keys: [], threshold: 1 } } as Parameters<typeof resolverSet>[0]),
     ).toThrow(/at least one/);
   });
 });

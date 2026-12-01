@@ -44,6 +44,8 @@ export { routeOrders, orderVisibility, headStartFor, HEAD_START_MS, OBSERVABILIT
 export type { RoutableOrder, RoutingOptions } from "./identity/routing.js";
 export { verifyReclaimProof, claimFromProof, bindingContext, reclaimIdentifier, reclaimSignData, recoverReclaimSigner, reclaimAttestors } from "./identity/reclaim.js";
 export type { ReclaimVerdict, VerifyReclaimOptions, ReclaimClaimInfo } from "./identity/reclaim.js";
+export { matchPaymentProof, parseMinorUnits, parsePaidAt, PaymentFields } from "./identity/payment-proof.js";
+export type { PaymentExpectation, PaymentMatch } from "./identity/payment-proof.js";
 export type { IdentityDraft, Sealer } from "./identity/schema.js";
 export * from "./identity/schema.js";
 
