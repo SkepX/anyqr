@@ -105,6 +105,12 @@ export const ReclaimProof = z.object({
 export const ClaimKind = z.enum([
   "payment_account", // controls the bank/UPI account they will pay from
   "p2p_history", // has completed trades on an existing P2P venue
+  // Identity verification completed BY a venue — not trade history, and
+  // deliberately a separate kind. Reclaim's Binance provider proves a KYC
+  // level, which says a venue checked who they are and nothing about
+  // whether they have ever traded. Filing it under p2p_history would put
+  // a claim on chain that the record does not support.
+  "venue_kyc",
   "social", // controls a named social account
   "email", // controls an email address
 ]);
@@ -179,6 +185,28 @@ export const Identity = z.discriminatedUnion("role", [
   BuyerIdentity,
 ]);
 
+/**
+ * An identity record before it has an identifier, i.e. what a caller
+ * supplies to the anchor path. `aid` and `createdAt` are produced during
+ * anchoring, not chosen.
+ *
+ * `Omit<Identity, ...>` looks equivalent and is not. Omit over a
+ * discriminated union collapses it to the keys its members share, which
+ * drops `role` as a discriminant and silently makes every role-specific
+ * field optional — a merchant draft with no corridors and no ECIES key
+ * would typecheck, and anchor an identity no buyer can pay. The mapping
+ * has to run through a generic parameter, because a conditional
+ * distributes only over a naked type parameter: writing the concrete type
+ * inline evaluates straight back to the collapsed Omit and reads as a fix
+ * while changing nothing. This is covered by a type test, because that
+ * failure mode is invisible at runtime.
+ */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+export type IdentityDraft = DistributiveOmit<Identity, "aid" | "createdAt">;
+
 /* -------------------------------------------------------------------- */
 /* Reputation                                                            */
 /* -------------------------------------------------------------------- */
@@ -197,7 +225,21 @@ export const ReputationAttestation = z.object({
   subject: Pkh, // who is being rated
   rater: Pkh, // who is rating (the counterparty)
   role: z.enum(["merchant", "buyer"]), // the subject's side of this order
-  outcome: z.enum(["settled", "refunded", "disputed"]),
+  /**
+   * How the order ended for this subject.
+   *
+   *   settled           paid out as intended
+   *   refunded          the buyer took their funds back; nobody at fault
+   *   disputed          went to arbitration, and this subject did not lose
+   *   resolved_against  arbitration found against THIS subject
+   *
+   * The last one is the load-bearing value. The trust model says a merchant
+   * who steals a trade loses their entire reputation, and a three-value
+   * outcome could not express that: "disputed" says a trade was escalated,
+   * not who was wrong. Without the distinction a merchant who took the
+   * money would carry the same mark as one who was falsely accused.
+   */
+  outcome: z.enum(["settled", "refunded", "disputed", "resolved_against"]),
   settleMs: z.number().int().nonnegative(), // accept -> release
   usdcAmount: z.string().regex(/^\d+$/), // bigint as decimal string
   fiatCurrency: z.string().length(3),
@@ -224,6 +266,69 @@ export const ReputationScore = z.object({
 });
 
 /* -------------------------------------------------------------------- */
+/* Merchant rate quotes                                                  */
+/* -------------------------------------------------------------------- */
+
+/**
+ * A merchant advertising what they will settle a corridor at.
+ *
+ * WHY IT IS AN ATTESTATION. The obvious shape for "merchants post their
+ * rates on chain" is a UTxO per merchant per corridor, which needs its own
+ * script or token and a lifecycle to go with it. A quote is not custody of
+ * anything, though — it is a signed statement about who will do what at
+ * what price, which is exactly what an attestation is. So a quote is an
+ * anyqr record at label 1170 beside a CIP-0170 envelope at 170, the same
+ * shape as an identity, and it inherits the same verification path.
+ *
+ * It also makes a quote an identity transaction for measurement, which is
+ * what Catalyst confirmed: a merchant's daily rate quotes count like any
+ * other use of the integration.
+ *
+ * WHAT IT IS NOT. A commitment. Nothing on chain forces a merchant to
+ * accept an order priced at their advertised spread, and nothing stops
+ * them accepting one priced better or worse. A quote is advertising, and
+ * the price a trade actually settles at is fixed in the escrow datum when
+ * the buyer signs. Enforcing a quote would mean the validator reading it
+ * as a reference input, which is the same work as the reputation ceiling.
+ */
+export const RateQuote = z.object({
+  v: z.literal(1),
+  /** The quoting merchant's AID. */
+  aid: Qb64,
+  /** The wallet that will take orders at this rate. */
+  pkh: Pkh,
+  /** `RAIL:CCY`, matching a corridor the merchant declared. */
+  corridor: z.string().regex(/^[A-Za-z]+:[A-Z]{3}$/),
+  /**
+   * The merchant's spread over the reference rate, in basis points.
+   *
+   * Bounded at 10% because a quote outside that is not a price, it is a
+   * mistake or an attempt to catch an inattentive buyer — and a buyer
+   * comparing quotes should not have to defend against one.
+   */
+  spreadBps: z.number().int().min(0).max(1_000),
+  /**
+   * The reference rate quoted against, local currency per USD, scaled by
+   * a million.
+   *
+   * An INTEGER, and that is not a style choice: Cardano transaction
+   * metadata carries integers, byte strings, text, lists and maps — there
+   * is no float. A plain `94.262076` here failed at transaction-build
+   * time with an opaque error, because the encoder has nowhere to put it.
+   * Scaling by 1e6 keeps six decimal places, which is finer than any
+   * currency this settles.
+   */
+  referenceRateMicro: z.number().int().positive(),
+  /** POSIX ms. A quote past this is ignored rather than honoured. */
+  validUntil: z.number().int().positive(),
+  /** Largest order, in stablecoin units, they will take at this rate. */
+  maxOrderUsdc: z.string().regex(/^\d+$/),
+  at: z.number().int(),
+});
+
+export type RateQuote = z.infer<typeof RateQuote>;
+
+/* -------------------------------------------------------------------- */
 /* The anyqr metadata payload (label 1170)                               */
 /* -------------------------------------------------------------------- */
 
@@ -231,6 +336,7 @@ export const AnyqrPayload = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("identity"), body: Identity }),
   z.object({ kind: z.literal("claim"), body: ReclaimClaim.extend({ pkh: Pkh }) }),
   z.object({ kind: z.literal("reputation"), body: ReputationAttestation }),
+  z.object({ kind: z.literal("quote"), body: RateQuote }),
 ]);
 
 /* -------------------------------------------------------------------- */
@@ -263,3 +369,23 @@ export type Identity = z.infer<typeof Identity>;
 export type ReputationAttestation = z.infer<typeof ReputationAttestation>;
 export type ReputationScore = z.infer<typeof ReputationScore>;
 export type AnyqrPayload = z.infer<typeof AnyqrPayload>;
+
+/**
+ * Takes the seal for a digest and returns the KEL sequence it landed at,
+ * as lowercase hex.
+ *
+ * Every CIP-0170 attestation this SDK publishes needs one. The reason it
+ * is a callback rather than a sequence number is an ordering that cannot
+ * be satisfied from outside: the envelope's `d` is a digest over the
+ * record, and the record carries fields the publisher itself produces —
+ * the timestamp, and the wallet's key hash. A caller handed a sequence to
+ * pass in would have had to seal a digest of a record that did not exist
+ * yet, and the one finally written would hash to something else. The
+ * envelope still parses, still names a real KEL event, and fails
+ * verification step 3 for a reason nothing on the happy path reveals.
+ *
+ * With a callback the publisher builds the record once, digests it, seals
+ * THAT digest, and quotes the sequence it came back with. There is no
+ * order left for a caller to get wrong.
+ */
+export type Sealer = (digest: string) => Promise<string>;

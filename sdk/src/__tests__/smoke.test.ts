@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Data } from "@lucid-evolution/lucid";
 import { loadBlueprint, pickValidator } from "../blueprint.js";
 import { Action, OrderDatum } from "../types.js";
+import { resolverSet } from "../client.js";
 
 const BLUEPRINT_PATH = new URL(
   "../../../escrow/plutus.json",
@@ -36,6 +37,13 @@ describe("datum encoding", () => {
       complete_deadline: 5_000_000n,
       dispute_deadline: 0n,
       admin: "33".repeat(28),
+      merchant_aid: null,
+      max_order_usdc: null,
+      fee_bps: 0n,
+      fee_addr: "44".repeat(28),
+      resolve_deadline: 0n,
+      resolvers: ["33".repeat(28)],
+      resolver_threshold: 1n,
     };
     const cbor = Data.to(datum, OrderDatum);
     const back = Data.from(cbor, OrderDatum);
@@ -59,6 +67,13 @@ describe("datum encoding", () => {
       complete_deadline: 5_000_000n,
       dispute_deadline: 0n,
       admin: "33".repeat(28),
+      merchant_aid: "4547513373367734526c457a5f375937645363366a6256497856684758586e62415f30316e477a56765a3246",
+      max_order_usdc: 5_000_000n,
+      fee_bps: 250n,
+      fee_addr: "44".repeat(28),
+      resolve_deadline: 0n,
+      resolvers: ["33".repeat(28)],
+      resolver_threshold: 1n,
     };
     const cbor = Data.to(datum, OrderDatum);
     expect(Data.from(cbor, OrderDatum)).toEqual(datum);
@@ -76,6 +91,8 @@ describe("action encoding", () => {
       Accept: {
         merchant: "22".repeat(28),
         merchant_pubkey: "0403".repeat(16),
+        merchant_aid: "4547513373367734526c457a5f375937645363366a6256497856684758586e62415f30316e477a56765a3246",
+        max_order_usdc: 5_000_000n,
       },
     });
     roundtrip({ SetPaymentAddr: { encrypted: "cafe" } });
@@ -86,5 +103,57 @@ describe("action encoding", () => {
     roundtrip("RaiseDispute");
     roundtrip({ Resolve: { to_merchant: true } });
     roundtrip({ Resolve: { to_merchant: false } });
+    roundtrip("ConfirmAndRelease");
+  });
+});
+
+/**
+ * The resolver set the datum carries.
+ *
+ * Validated before signing because the validator refuses these at
+ * placement, and a transaction that fails on chain has already cost the
+ * buyer a fee.
+ */
+describe("resolverSet", () => {
+  const base = { adminPkh: "33".repeat(28) } as never;
+
+  it("defaults to a 1-of-1 over adminPkh", () => {
+    const s = resolverSet(base);
+    expect(s.keys).toEqual(["33".repeat(28)]);
+    expect(s.threshold).toBe(1);
+  });
+
+  it("passes a well-formed 2-of-3 through", () => {
+    const keys = ["33".repeat(28), "44".repeat(28), "55".repeat(28)];
+    const s = resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as never);
+    expect(s.threshold).toBe(2);
+    expect(s.keys).toHaveLength(3);
+  });
+
+  it("refuses a repeated key, which makes a 1-of-N read as an N-of-M", () => {
+    const keys = ["33".repeat(28), "33".repeat(28), "44".repeat(28)];
+    expect(() =>
+      resolverSet({ ...base, resolvers: { keys, threshold: 2 } } as never),
+    ).toThrow(/distinct/);
+  });
+
+  it("refuses a threshold of zero, which an unsigned Resolve would satisfy", () => {
+    const keys = ["33".repeat(28), "44".repeat(28)];
+    expect(() =>
+      resolverSet({ ...base, resolvers: { keys, threshold: 0 } } as never),
+    ).toThrow(/outside/);
+  });
+
+  it("refuses a threshold nobody can reach", () => {
+    const keys = ["33".repeat(28), "44".repeat(28)];
+    expect(() =>
+      resolverSet({ ...base, resolvers: { keys, threshold: 3 } } as never),
+    ).toThrow(/outside/);
+  });
+
+  it("refuses an empty set", () => {
+    expect(() =>
+      resolverSet({ ...base, resolvers: { keys: [], threshold: 1 } } as never),
+    ).toThrow(/at least one/);
   });
 });

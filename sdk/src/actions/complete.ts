@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
-import { beginSpend, walletPkh } from "./_common.js";
+import { beginSpend, feeAddress, releaseSplit, walletPkh } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 
 const Params = z.object({ orderId: z.string() });
@@ -14,10 +14,16 @@ export const complete = (client: QrpayClient) => {
           const merchant = await walletPkh(client.cfg.lucid);
           const merchantAddr = await client.cfg.lucid.wallet().address();
           const now = Date.now();
-          return beginSpend(client, order, "Complete")
-            .pay.ToAddress(merchantAddr, {
-              [client.usdcUnit]: order.datum.usdc_amount,
-            })
+          const { merchantUnits, feeUnits } = releaseSplit(order);
+          let tx = beginSpend(client, order, "Complete").pay.ToAddress(
+            merchantAddr,
+            { [client.usdcUnit]: merchantUnits },
+          );
+          if (feeUnits > 0n)
+            tx = tx.pay.ToAddress(feeAddress(client), {
+              [client.usdcUnit]: feeUnits,
+            });
+          return tx
             .addSignerKey(merchant)
             .validFrom(Number(order.datum.dispute_deadline) + 1000)
             .validTo(now + 5 * 60_000)

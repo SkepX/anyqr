@@ -1,18 +1,45 @@
 /**
  * Anchor an anyqr identity on chain as a CIP-0170 attestation.
  *
- * SCOPE: this is the minimum that actually works. It writes a real
- * `ATTEST` envelope at label 170 alongside an anyqr record at label 1170,
- * signed and paid by the identity's own wallet, and it can be read back.
- * That is the whole claim.
+ * Writes an `ATTEST` envelope at metadata label 170 beside the anyqr record
+ * at label 1170, signed and paid by the identity's own wallet, and reads
+ * back. Label 170 carries authority, 1170 carries meaning.
  *
- * What it is NOT: KERI. A real AID is an Autonomic Identifier with a key
- * event log behind it, established by an `AUTH_BEGIN` credential chain and
- * rotatable without losing continuity of control. We have none of that. We
- * derive a stand-in identifier from the wallet's own key hash so the record
- * has a stable subject to hang off, and mark it as such in the payload so
- * nothing downstream mistakes it for a verified AID. Swapping it for a
- * signify-issued AID is the identity work the grant funds.
+ * CONFORMANCE. CIP-0170 requires `i` to be a KERI AID in CESR qb64 and `d`
+ * to be a Blake3-256 digest under derivation code `E`, also qb64. Both are
+ * now exactly that — see `cesr.ts`, which is cross-checked against
+ * signify-ts's reference implementation. Earlier versions wrote `"X" +
+ * hex` for both, a deliberate non-code so a verifier would reject them;
+ * those anchors are not CIP-0170 attestations and do not count as such.
+ *
+ * The caller supplies the AID. This module will not invent one: an
+ * identifier's authority comes from key material and, for the rotatable
+ * forms, a key event log — none of which an encoder can manufacture. See
+ * `aid.ts` for deriving a basic AID from a key, or pass one issued by an
+ * agent.
+ *
+ * HOW AN ATTEST IS AUTHENTICATED — and what is still missing.
+ *
+ * The envelope carries no signature. A verifier establishes authority in
+ * four steps, and only the second is satisfied by this module:
+ *
+ *   1. An `AUTH_BEGIN` for the AID has been published on chain, and no
+ *      `AUTH_END` has superseded it. REQUIRED BEFORE ANY ATTEST.
+ *   2. The digest `d` recomputes over the attested record.   <- done here
+ *   3. The AID's key event log holds an interaction event at sequence `s`
+ *      whose seal is `d`.
+ *   4. The ATTEST falls between the AUTH_BEGIN and any AUTH_END.
+ *
+ * Steps 1, 3 and 4 need a key event log, which needs an agent. Until then
+ * an anchor written here is well-formed CESR that no verifier will accept —
+ * so `identityMetadata` demands a seal reference rather than defaulting to
+ * `s: "0"`, and `checkAnchorConformance` reports what is unverifiable
+ * instead of passing it silently.
+ *
+ * ORDERING. `d` must exist before the seal can contain it, and the seal
+ * must exist before this transaction is submitted. So: build the record,
+ * take `identityDigest`, anchor that digest in the AID's KEL, then anchor
+ * on chain quoting the sequence number of the event you just wrote.
  */
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
@@ -23,27 +50,34 @@ import {
   CIP170_LABEL,
   ClaimKind,
   type Identity,
+  type Sealer,
 } from "./schema.js";
+import { digestOf, isQb64 } from "./cesr.js";
+import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
+import { aidShape, assertAid, canCarrySeal } from "./aid.js";
 
 /** Cardano rejects metadata strings over 64 bytes; nothing below may exceed it. */
 const MAX_METADATA_STRING = 64;
 
-/**
- * Stand-in identifier, pending real KERI.
- *
- * `X` is not a valid CESR derivation code, which is deliberate: a verifier
- * that knows KERI will reject this rather than silently trust it, and that
- * is the behaviour we want until an AID is genuinely issued.
- */
-export function provisionalAid(pkh: string): string {
-  return `X${pkh}`;
-}
-
-export function isProvisionalAid(aid: string): boolean {
-  return aid.startsWith("X");
-}
-
 const AnchorParams = z.object({
+  /** The signer's KERI AID, CESR qb64. Required — nothing is invented. */
+  aid: z.string().refine(isQb64, {
+    message:
+      "aid must be a KERI AID in CESR qb64 (e.g. B… basic, or E… self-addressing)",
+  }),
+  /**
+   * Sequence number, hex, of the KEL interaction event whose seal is this
+   * record's digest. Anchor that seal BEFORE calling this — see the
+   * ordering note at the top of the file.
+   */
+  /**
+   * Takes the seal and reports the sequence it landed at. See `Sealer`:
+   * this cannot be a plain sequence number, because the digest the seal
+   * must contain covers fields built below.
+   */
+  seal: z.custom<Sealer>((v) => typeof v === "function", {
+    message: "seal must be a function taking a digest and returning a sequence",
+  }),
   role: z.enum(["merchant", "buyer"]),
   displayName: z.string().min(1).max(48).optional(),
   /** Merchant only. At least one rail they can settle. */
@@ -65,6 +99,29 @@ const AnchorParams = z.object({
 });
 export type AnchorIdentityParams = z.input<typeof AnchorParams>;
 
+/**
+ * The key event log event that authorises an attestation.
+ *
+ * `sequence` is the KEL event's sequence number, hex, as CIP-0170 writes
+ * it at `s`. It is not cosmetic: it is what tells a verifier which event to
+ * look in for the seal.
+ */
+export interface KelSeal {
+  sequence: string;
+}
+
+/**
+ * The `d` value for an identity record.
+ *
+ * Exposed separately because of the ordering above: the seal anchored in
+ * the KEL has to contain this digest, so the caller needs it before there
+ * is a transaction to build.
+ */
+export function identityDigest(identity: Identity): string {
+  assertAid(identity.aid);
+  return digestOf(identityBody(identity));
+}
+
 /** Split anything that could exceed the 64-byte metadata limit. */
 const chunk = (s: string): string | string[] =>
   s.length <= MAX_METADATA_STRING
@@ -72,34 +129,14 @@ const chunk = (s: string): string | string[] =>
     : (s.match(/.{1,64}/g) ?? [s]);
 
 /**
- * Blake2b-224 of the payload, as the ATTEST digest.
- *
- * CIP-0170 wants a CESR-qualified digest here. We emit the raw hex hash
- * with the same `X` marker used on the identifier, for the same reason:
- * visibly not-yet-standard rather than plausibly-standard-and-wrong.
- */
-async function payloadDigest(payload: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = [...new Uint8Array(hash)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return "X" + hex.slice(0, 56);
-}
-
-/**
  * Build the two metadata blocks for an identity anchor.
  *
  * Label 170 carries authority, label 1170 carries meaning. Kept separate so
  * an indexer can verify the first without understanding the second.
  */
-export async function identityMetadata(
-  identity: Identity,
-  sequence = 0,
-): Promise<{
-  [CIP170_LABEL]: Record<string, unknown>;
-  [ANYQR_LABEL]: Record<string, unknown>;
-}> {
+/** The anyqr record at label 1170. One builder, so the digest and the
+ *  metadata can never be computed over different bytes. */
+function identityBody(identity: Identity): Record<string, unknown> {
   const body: Record<string, unknown> = {
     v: identity.v,
     role: identity.role,
@@ -116,13 +153,48 @@ export async function identityMetadata(
     body.corridors = identity.corridors.map((c) => `${c.rail}:${c.currency}`);
     body.ecies = chunk(identity.eciesPubkey);
   }
+  return body;
+}
 
+/**
+ * Build the two metadata blocks for an identity anchor.
+ *
+ * Label 170 carries authority, label 1170 carries meaning. Kept separate so
+ * an indexer can verify the first without understanding the second.
+ *
+ * `seal` is required. It used to default to sequence 0, which produced an
+ * envelope pointing at a key event log event that did not exist — well
+ * formed, and unverifiable. Making it an argument puts the burden where it
+ * belongs: on a caller who has actually written the seal.
+ */
+export function identityMetadata(
+  identity: Identity,
+  seal: KelSeal,
+): {
+  [CIP170_LABEL]: Record<string, unknown>;
+  [ANYQR_LABEL]: Record<string, unknown>;
+} {
+  assertAid(identity.aid);
+  if (!/^[0-9a-f]+$/.test(seal.sequence))
+    throw new Error(
+      `seal.sequence must be a lowercase hex string, got ${JSON.stringify(seal.sequence)}`,
+    );
+  if (!canCarrySeal(identity.aid))
+    throw new Error(
+      `aid ${identity.aid.slice(0, 12)}… is a basic prefix with no key event log, ` +
+        "so no ATTEST seal can exist for it — issue a self-addressing AID through an agent",
+    );
+
+  const body = identityBody(identity);
   return {
     [CIP170_LABEL]: {
       t: "ATTEST",
       i: chunk(identity.aid),
-      d: await payloadDigest(body),
-      s: sequence.toString(16),
+      // Blake3-256 over the canonical JSON of `body`, qb64 under code E.
+      // Canonical, because a verifier recomputes this from metadata it
+      // read back off the chain, where key order is not ours to control.
+      d: digestOf(body),
+      s: seal.sequence,
       v: { v: "1.0" },
     },
     [ANYQR_LABEL]: { kind: "identity", body },
@@ -136,6 +208,44 @@ export async function identityMetadata(
  * metadata, and self-payment keeps the value movement a no-op. The buyer or
  * merchant signs and pays for it themselves, so the fee counts as theirs.
  */
+/**
+ * Build the record an anchor publishes.
+ *
+ * Extracted so the plain anchor and the thread anchor construct it
+ * identically. The digest covers every field below, including the
+ * `createdAt` stamped here — so two builders producing "the same" record
+ * by different code is exactly the divergence the seal-ordering tests
+ * exist to catch. There is one builder.
+ */
+export function buildIdentityRecord(
+  p: {
+    aid: string;
+    role: "merchant" | "buyer";
+    displayName?: string;
+    corridors?: Array<{ rail: string; currency: string }>;
+    eciesPubkey?: string;
+    claims: Array<{ kind: string; provider: string; identifier: string }>;
+  },
+  pkh: string,
+): Identity {
+  const now = Date.now();
+  return {
+    v: 1 as const,
+    aid: p.aid,
+    pkh,
+    createdAt: now,
+    claims: p.claims.map((c) => ({ ...c, provedAt: now })),
+    ...(p.role === "merchant"
+      ? {
+          role: "merchant" as const,
+          displayName: p.displayName ?? "merchant",
+          corridors: p.corridors!,
+          eciesPubkey: p.eciesPubkey!,
+        }
+      : { role: "buyer" as const, displayName: p.displayName }),
+  } as Identity;
+}
+
 export const anchorIdentity = (client: QrpayClient) => {
   const prepare = (raw: AnchorIdentityParams) =>
     parseParams(AnchorParams, raw).asyncAndThen((p) =>
@@ -147,23 +257,13 @@ export const anchorIdentity = (client: QrpayClient) => {
         if (p.role === "merchant" && (!p.corridors?.length || !p.eciesPubkey))
           throw new Error("a merchant anchor needs corridors and an ecies pubkey");
 
-        const identity = {
-          v: 1 as const,
-          aid: provisionalAid(pkh),
-          pkh,
-          createdAt: Date.now(),
-          claims: p.claims.map((c) => ({ ...c, provedAt: Date.now() })),
-          ...(p.role === "merchant"
-            ? {
-                role: "merchant" as const,
-                displayName: p.displayName ?? "merchant",
-                corridors: p.corridors!,
-                eciesPubkey: p.eciesPubkey!,
-              }
-            : { role: "buyer" as const, displayName: p.displayName }),
-        } as Identity;
+        const identity = buildIdentityRecord(p, pkh);
 
-        const meta = await identityMetadata(identity);
+        // The digest covers `identity`, so the seal has to be taken over
+        // this exact record — including the `createdAt` stamped above —
+        // and only then can the envelope quote a sequence.
+        const sequence = await p.seal(identityDigest(identity));
+        const meta = identityMetadata(identity, { sequence });
         const tx = lucid.newTx().pay.ToAddress(addr, { lovelace: 2_000_000n });
         // Lucid types metadata as a CBOR-ish union; ours is a plain JSON
         // object, which the encoder accepts but the type does not name.
@@ -171,6 +271,12 @@ export const anchorIdentity = (client: QrpayClient) => {
         return await tx
           .attachMetadata(CIP170_LABEL, meta[CIP170_LABEL] as unknown as Meta)
           .attachMetadata(ANYQR_LABEL, meta[ANYQR_LABEL] as unknown as Meta)
+          // Identity transactions are counted as their own integration, so
+          // they carry the same tag as the escrow flow.
+          .attachMetadata(
+            MESSAGE_LABEL,
+            messageMetadata("identity") as unknown as Meta,
+          )
           .complete();
       }),
     );
@@ -187,7 +293,16 @@ export const anchorIdentity = (client: QrpayClient) => {
 export interface AnchoredIdentity {
   txHash: string;
   aid: string;
-  provisional: boolean;
+  /** Whether `aid` is a well-formed CESR qb64 identifier. */
+  aidValid: boolean;
+  /** Derivation code, when the aid is well formed. */
+  aidCode?: string;
+  /** The `d` digest as written in the envelope. */
+  digest: string;
+  /** Whether `d` matches a digest recomputed over the record we read back. */
+  digestValid: boolean;
+  /** Sequence number from the envelope, as written (hex). */
+  sequence: string;
   role: "merchant" | "buyer";
   pkh: string;
   displayName?: string;
@@ -217,10 +332,20 @@ export function parseIdentityMetadata(
   const body = app.body as Record<string, unknown>;
   const role = body.role === "merchant" ? "merchant" : "buyer";
   const aid = join(env.i);
+  const shape = aidShape(aid);
+  // The point of a digest is that a reader can recompute it. Doing so here
+  // is what distinguishes an attestation from a decorative hash: if `body`
+  // was altered after signing, or we serialised it differently from the
+  // writer, this is where it shows.
+  const digest = join(env.d);
   return {
     txHash,
     aid,
-    provisional: isProvisionalAid(aid),
+    aidValid: shape.valid,
+    aidCode: shape.code,
+    digest,
+    digestValid: isQb64(digest) && digest === digestOf(body),
+    sequence: String(env.s ?? ""),
     role,
     pkh: String(body.pkh ?? ""),
     displayName: body.name ? String(body.name) : undefined,
@@ -234,4 +359,49 @@ export function parseIdentityMetadata(
       : [],
     anchoredAt: Number(body.at ?? 0),
   };
+}
+
+/* -------------------------------------------------------------------- */
+/* Conformance                                                           */
+/* -------------------------------------------------------------------- */
+
+/**
+ * Everything about an anchor that can be judged without fetching a KEL.
+ *
+ * Deliberately NOT a pass/fail verdict: CIP-0170 verification has four
+ * steps and two of them need the AID's key event log, which this process
+ * cannot reach. `problems` are defects visible offline — an anchor with
+ * any of these will never verify. `unchecked` names the steps a real
+ * verifier still has to perform, so a clean `problems` list is never
+ * mistaken for a verified attestation.
+ */
+export function checkAnchorConformance(
+  anchored: AnchoredIdentity | null,
+): string[] {
+  if (!anchored) return ["not a CIP-0170 anyqr identity anchor"];
+  const problems: string[] = [];
+  if (!anchored.aidValid)
+    problems.push(`aid is not CESR qb64: ${anchored.aid.slice(0, 16)}…`);
+  else if (!canCarrySeal(anchored.aid))
+    // A basic prefix has no key event log, so the seal this ATTEST points
+    // at cannot exist. Structurally unverifiable, not merely unverified.
+    problems.push(
+      `aid ${anchored.aid.slice(0, 12)}… is a basic prefix with no key event log, ` +
+        "so the ATTEST seal it points at cannot exist",
+    );
+  if (!anchored.digestValid)
+    problems.push("digest does not match the record it attests");
+  if (!/^[0-9a-f]+$/.test(anchored.sequence))
+    problems.push(`sequence is not a hex string: ${anchored.sequence}`);
+  if (!anchored.pkh) problems.push("record names no wallet");
+  return problems;
+}
+
+/** The CIP-0170 verification steps that need the AID's key event log. */
+export function unverifiableOffline(): string[] {
+  return [
+    "an AUTH_BEGIN for this aid is published on chain and not superseded by an AUTH_END",
+    "the aid's key event log holds an event at this sequence whose seal is this digest",
+    "this attestation falls between that AUTH_BEGIN and any AUTH_END",
+  ];
 }

@@ -14,7 +14,9 @@
       "import": "./dist/blueprint.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -22,12 +24,24 @@
   },
   "dependencies": {
     "@lucid-evolution/lucid": "^0.4.29",
+    "@noble/ciphers": "^2.0.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "neverthrow": "^8.2.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
+    "signify-ts": "^0.4.1",
     "typescript": "^5.7.3",
     "vitest": "^2.1.9"
+  },
+  "peerDependencies": {
+    "signify-ts": "^0.4.1"
+  },
+  "peerDependenciesMeta": {
+    "signify-ts": {
+      "optional": true
+    }
   }
 }
