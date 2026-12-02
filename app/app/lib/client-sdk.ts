@@ -134,7 +134,7 @@ export async function fetchConfig(): Promise<QrpayBrowserConfig> {
 
 /** Build a fully configured QrpayClient that signs with the given CIP-30 API.
  *  `minFreeAda` preflights the wallet's spendable tADA: script spends need
- *  fees + 5 tADA collateral + min-ADA on outputs, and a wallet below that
+ *  fees + 2 ADA collateral + min-ADA on outputs, and a wallet below that
  *  produces endless inscrutable ledger rejections. */
 export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const cfg = await fetchConfig();
@@ -180,7 +180,7 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const ada = Number(lovelace) / 1e6;
   if (ada < minFreeAda)
     throw new Error(
-      `Wallet has only ${ada.toFixed(2)} ${cfg.symbols.ada}. This action needs about ${minFreeAda}+ ${cfg.symbols.ada} free for network fees${minFreeAda >= 8 ? ` and 5 ${cfg.symbols.ada} collateral` : ""} — top up and retry.`,
+      `Wallet has only ${ada.toFixed(2)} ${cfg.symbols.ada}. This action needs about ${minFreeAda}+ ${cfg.symbols.ada} free for network fees${minFreeAda >= 8 ? ` and 2 ${cfg.symbols.ada} collateral` : ""} — top up and retry.`,
     );
   return createClient({
     lucid,

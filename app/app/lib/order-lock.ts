@@ -50,14 +50,25 @@ function live(c: Claim | undefined, now: number): c is Claim {
  * Re-claiming your own is allowed and refreshes the timer: a desk that
  * retries after a wallet hiccup should not be locked out by itself.
  */
+/**
+ * How many orders one key may hold at once. A desk accepts one order at a
+ * time; without a cap, one key could hold every order on the board away
+ * from every other merchant, 45 seconds at a time, for as long as it kept
+ * asking.
+ */
+export const MAX_CLAIMS_PER_KEY = 2;
+
 export function tryClaim(
   orderId: string,
   pkh: string,
-): { ok: true } | { ok: false; heldMs: number } {
+): { ok: true } | { ok: false; heldMs: number } | { ok: false; tooMany: true } {
   const now = Date.now();
   const held = claims.get(orderId);
   if (live(held, now) && held.pkh !== pkh)
     return { ok: false, heldMs: CLAIM_TTL_MS - (now - held.at) };
+  let mine = 0;
+  for (const [id, c] of claims) if (id !== orderId && c.pkh === pkh && live(c, now)) mine++;
+  if (mine >= MAX_CLAIMS_PER_KEY) return { ok: false, tooMany: true };
   claims.set(orderId, { pkh, at: now });
   return { ok: true };
 }

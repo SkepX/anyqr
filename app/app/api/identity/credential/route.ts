@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { signifyAgent } from "@qrpay/sdk";
+import { allow, clientIp } from "../../../lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -27,9 +28,9 @@ export const maxDuration = 60;
  * because publishing attestations under it requires seals in that AID's
  * key event log, which only its controller can write. What a caller could
  * do is make us issue credentials about arbitrary identifiers, which is a
- * noise problem rather than an authority one — worth rate limiting before
- * this is public, and worth revisiting if the credential ever carries a
- * claim stronger than "we recognise this desk".
+ * noise problem rather than an authority one — so it is rate limited, per
+ * caller and per key, and worth revisiting if the credential ever carries
+ * a claim stronger than "we recognise this desk".
  */
 const ISSUER_NAME = process.env.ANYQR_ISSUER_NAME ?? "anyqr-issuer";
 const REGISTRY_NAME = process.env.ANYQR_ISSUER_REGISTRY_NAME ?? "anyqr-desks";
@@ -56,6 +57,9 @@ export async function POST(req: Request) {
       { status: 503 },
     );
 
+  // A desk needs this once when it sets up, again only if it changes.
+  if (!allow(`credential:${clientIp(req)}`, 5, 10 * 60_000))
+    return NextResponse.json({ error: "too many requests" }, { status: 429, headers: { "retry-after": "600" } });
   let body: { aid?: unknown; pkh?: unknown; corridors?: unknown };
   try {
     body = await req.json();
@@ -83,6 +87,9 @@ export async function POST(req: Request) {
       { error: "pkh must be a 28-byte payment key hash in hex" },
       { status: 400 },
     );
+
+  if (!allow(`credential:${pkh}`, 3, 60 * 60_000))
+    return NextResponse.json({ error: "too many requests for this key" }, { status: 429, headers: { "retry-after": "3600" } });
 
   const corridors = Array.isArray(body.corridors)
     ? body.corridors.filter((c): c is string => typeof c === "string").join(",")
