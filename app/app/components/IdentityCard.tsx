@@ -30,6 +30,8 @@ export function IdentityCard() {
   // connected in the same browser showed "Anchored" for the first one's
   // record, and the AID itself vanished on every reload.
   const [pkh, setPkh] = useState<string | null>(null);
+  // While the chain is being asked, offer nothing rather than "Anchor".
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
     let live = true;
     setTxHash(null);
@@ -45,14 +47,34 @@ export function IdentityCard() {
       } catch {
         /* storage blocked: the card offers anchoring, which is harmless */
       }
-      setAid(knownAid("buyer", h));
+      const known = knownAid("buyer", h);
+      setAid(known);
+      // The chain is the authority on whether this wallet is anchored; the
+      // browser only remembers it. Without asking, a buyer anchored before
+      // this card kept its record per wallet was offered "Anchor" again,
+      // and a second anchor costs a second fee.
+      if (!known) return;
+      setChecking(true);
+      void fetch(`/api/identity/mine?aid=${encodeURIComponent(known)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { anchored?: boolean; txHash?: string } | null) => {
+          if (!live || !d?.anchored || !d.txHash) return;
+          setTxHash(d.txHash);
+          try {
+            localStorage.setItem(`anyqr.buyer.identityTx.${h}`, d.txHash);
+          } catch {
+            /* asked again next time */
+          }
+        })
+        .catch(() => {})
+        .finally(() => live && setChecking(false));
     });
     return () => {
       live = false;
     };
   }, [conn]);
 
-  if (keriConfig() === null || !conn || dismissed) return null;
+  if (keriConfig() === null || !conn || dismissed || (checking && !txHash)) return null;
 
   const anchor = async () => {
     setBusy(true);
