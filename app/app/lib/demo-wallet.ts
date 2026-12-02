@@ -82,10 +82,10 @@ export async function installDemoWallets(): Promise<void> {
   const entries = configured();
   if (entries.length === 0) return;
 
-  const { Lucid, Blockfrost, blockfrostUrl } = await (async () => {
+  const { Lucid, blockfrostUrl, chainProvider } = await (async () => {
     const lucid = await import("@lucid-evolution/lucid");
     const sdk = await import("@qrpay/sdk");
-    return { ...lucid, blockfrostUrl: sdk.blockfrostUrl };
+    return { ...lucid, blockfrostUrl: sdk.blockfrostUrl, chainProvider: sdk.chainProvider };
   })();
 
   // Through the server's chain proxy (a path in NEXT_PUBLIC_BLOCKFROST_URL)
@@ -104,7 +104,7 @@ export async function installDemoWallets(): Promise<void> {
   for (const entry of entries) {
     const api = async () => {
       const lucid = await Lucid(
-        new Blockfrost(chainUrl ?? blockfrostUrl(network), key),
+        chainProvider(network, chainUrl ?? blockfrostUrl(network), key),
         network,
       );
       lucid.selectWallet.fromSeed(entry.seed);
