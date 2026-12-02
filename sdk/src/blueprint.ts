@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { applyParamsToScript } from "@lucid-evolution/lucid";
+import { applyParamsToScript, Constr } from "@lucid-evolution/lucid";
 import type { Script, SpendingValidator } from "@lucid-evolution/lucid";
 
 /**
@@ -41,23 +41,33 @@ export function pickValidator(
 }
 
 /**
+ * What every order at one deployment settles in, and who settles its
+ * disputes. Mirrors the validator's `Settlement` parameter.
+ */
+export interface Settlement {
+  stablecoin: { policyId: string; assetName: string };
+  resolvers: { keys: readonly string[]; threshold: number };
+}
+
+/**
  * The escrow validator, with its deploy-time parameters applied.
  *
- * The escrow is parameterised by where the protocol fee goes and the least
- * it may be, so that the audited source and the deployed script are the
- * same code. Nothing can spend or mint against it until the parameters are
- * supplied — `pickValidator` alone returns an UNAPPLIED script whose hash
- * is not the address anything lives at.
+ * The escrow is parameterised by where the protocol fee goes, the least it
+ * may be, and the settlement — the stablecoin and the resolver set every
+ * order must name. The audited source and the deployed script are then
+ * the same code. Nothing can spend or mint against it until the parameters
+ * are supplied — `pickValidator` alone returns an UNAPPLIED script whose
+ * hash is not the address anything lives at.
  *
- * The parameters are part of the script's identity: change the fee address
- * and you get a different address, and orders already placed keep settling
- * under the one they were placed with. That is the intended behaviour, not
- * a limitation — a fee cannot be rewritten under an order that is already
- * running.
+ * The parameters are part of the script's identity: change the fee
+ * address, the stablecoin or a resolver and you get a different address,
+ * and orders already placed keep settling under the one they were placed
+ * with. That is the intended behaviour, not a limitation — neither a fee
+ * nor a court can be rewritten under an order that is already running.
  */
 export function escrowValidator(
   blueprint: Blueprint,
-  params: { feePkh: string; minFeeBps: number },
+  params: { feePkh: string; minFeeBps: number; settlement: Settlement },
 ): SpendingValidator & Script {
   const v = blueprint.validators.find((x) => x.title === "escrow.escrow.spend");
   if (!v) throw new Error('"escrow.escrow.spend" not found in the blueprint');
@@ -67,11 +77,26 @@ export function escrowValidator(
     );
   if (!Number.isInteger(params.minFeeBps) || params.minFeeBps < 0)
     throw new Error(`minFeeBps must be a non-negative integer, got ${params.minFeeBps}`);
+  const { stablecoin, resolvers } = params.settlement;
+  if (!/^[0-9a-f]{56}$/.test(stablecoin.policyId))
+    throw new Error("the stablecoin policy id must be 56 hex characters");
+  if (!/^(?:[0-9a-f]{2}){0,32}$/.test(stablecoin.assetName))
+    throw new Error("the stablecoin asset name must be hex, at most 32 bytes");
+  // The same rules the minting policy applies to every order, checked
+  // here so a bad deployment fails at configuration rather than at the
+  // first order anyone places.
+  const keys = resolvers.keys.map((k) => k.toLowerCase());
+  if (keys.length === 0 || keys.some((k) => !/^[0-9a-f]{56}$/.test(k)))
+    throw new Error("resolvers must be 56-hex payment key hashes, at least one");
+  if (new Set(keys).size !== keys.length) throw new Error("a resolver is named twice");
+  if (!Number.isInteger(resolvers.threshold) || resolvers.threshold < 1 || resolvers.threshold > keys.length)
+    throw new Error(`the resolver threshold must be between 1 and ${keys.length}`);
   return {
     type: "PlutusV3",
     script: applyParamsToScript(v.compiledCode, [
       params.feePkh,
       BigInt(params.minFeeBps),
+      new Constr(0, [stablecoin.policyId, stablecoin.assetName, keys, BigInt(resolvers.threshold)]),
     ]),
   };
 }

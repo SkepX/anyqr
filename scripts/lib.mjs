@@ -67,10 +67,20 @@ export async function mkLucid() {
 const quiet = process.env.QRPAY_QUIET === "1";
 
 export async function withWallet(name) {
+  // The .wallets/ seeds are plaintext test keys, shared by every e2e
+  // suite. On mainnet that is real money behind a file on a laptop, so
+  // only an operator who says so — for one named wallet — may use one.
+  if (network() === "Mainnet" && process.env.ALLOW_MAINNET_SEED_FILE !== name)
+    throw new Error(
+      `refusing to load .wallets/${name}.seed on mainnet. Set ALLOW_MAINNET_SEED_FILE=${name} if you really mean to sign from that file.`,
+    );
   const lucid = await mkLucid();
   lucid.selectWallet.fromSeed(loadSeed(name));
   return lucid;
 }
+
+/** Blockfrost's API root for the configured network. */
+export const bfApi = () => blockfrostUrl(network());
 
 /**
  * A wallet whose coin set is the provider's CONFIRMED view.
@@ -191,15 +201,22 @@ export async function waitGone(client, orderId, timeoutMs = 180_000) {
  * a technical one. Set PROTOCOL_FEE_BPS before mainnet or half the hole
  * stays open.
  */
-export async function escrowValidatorFromEnv(blueprintPath) {
+export async function escrowValidatorFromEnv(blueprintPath, { checkHash = true } = {}) {
   const { loadBlueprint, escrowValidator } = await import("@qrpay/sdk/blueprint");
-  const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
+  const { keyHashOfAddress, settlementFromEnv, assertEscrowHash } = await import("@qrpay/sdk");
+  const { validatorToScriptHash } = await import("@lucid-evolution/lucid");
   const addr = process.env.ADMIN_ADDRESS;
   if (!addr) throw new Error("ADMIN_ADDRESS not set — it is the fee address parameter");
-  return escrowValidator(loadBlueprint(blueprintPath), {
-    feePkh: paymentCredentialOf(addr).hash,
+  const feePkh = keyHashOfAddress(addr, "ADMIN_ADDRESS");
+  // The same reader the app uses, so the two cannot build different escrows.
+  const validator = escrowValidator(loadBlueprint(blueprintPath), {
+    feePkh,
     minFeeBps: Number(process.env.PROTOCOL_FEE_BPS ?? 0),
+    settlement: settlementFromEnv(process.env, network(), feePkh),
   });
+  // Skipped only by escrow-hash.mjs, which exists to compute the pin.
+  if (checkHash) assertEscrowHash(validatorToScriptHash(validator), process.env, network());
+  return validator;
 }
 
 /**

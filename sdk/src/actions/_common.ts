@@ -43,9 +43,11 @@ export const beginSpend = (
   client: QrpayClient,
   order: StoredOrder,
   redeemer: typeof Action,
+  /** Message lines after the order id; see `messageMetadata`. */
+  extraLines: readonly string[] = [],
 ): TxBuilder => {
   const step = stepOfRedeemer(redeemer);
-  const meta = messageMetadata(step, order.datum.order_id);
+  const meta = messageMetadata(step, order.datum.order_id, extraLines);
   type Meta = Parameters<TxBuilder["attachMetadata"]>[1];
   let tx = client.cfg.lucid
     .newTx()

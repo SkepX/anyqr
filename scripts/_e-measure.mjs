@@ -11,13 +11,13 @@ import {
 } from "@qrpay/sdk";
 import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
 import { validatorToAddress, validatorToScriptHash, paymentCredentialOf } from "@lucid-evolution/lucid";
-import { withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
+import { bfApi, withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 
 const N = Number(process.env.N ?? 25);
 const KEY = process.env.BLOCKFROST_PROJECT_ID;
 const bf = async (p) => {
   for (let i = 0; i < 20; i++) {
-    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0${p}`, { headers: { project_id: KEY } });
+    const r = await fetch(`${bfApi()}${p}`, { headers: { project_id: KEY } });
     if (r.ok) return r.json();
     if (r.status === 404) { await new Promise((s) => setTimeout(s, 5000)); continue; }
     await new Promise((s) => setTimeout(s, 3000));

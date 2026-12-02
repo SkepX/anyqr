@@ -8,7 +8,9 @@ import {
   eciesKeysFromEntropy,
   ciphertextHexLength,
   decryptAsMerchant,
+  discloseForCiphertext,
   encryptForMerchant,
+  openWithDisclosure,
   generateEciesKeys,
   publicKeyFromSecret,
 } from "../index.js";
@@ -246,5 +248,37 @@ describe("ECIES keys derived from wallet entropy", () => {
       const ct = encryptForMerchant("edge", k.publicKeyHex);
       expect(decryptAsMerchant(ct, k.secretKeyHex)).toBe("edge");
     }
+  });
+});
+
+describe("disclosing one ciphertext for a dispute", () => {
+  const merchant = generateEciesKeys();
+  const ct = encryptForMerchant("shop.owner@okaxis", merchant.publicKeyHex);
+
+  it("opens exactly the disclosed message", () => {
+    const shared = discloseForCiphertext(ct, merchant.secretKeyHex);
+    expect(openWithDisclosure(ct, shared)).toBe("shop.owner@okaxis");
+  });
+
+  it("opens nothing else the merchant was sent", () => {
+    const other = encryptForMerchant("another.shop@ybl", merchant.publicKeyHex);
+    const shared = discloseForCiphertext(ct, merchant.secretKeyHex);
+    expect(() => openWithDisclosure(other, shared)).toThrow();
+  });
+
+  it("cannot be swapped for a value that names a different shop", () => {
+    // Any other 32 bytes fail authentication rather than opening to
+    // something else.
+    expect(() => openWithDisclosure(ct, "11".repeat(32))).toThrow();
+  });
+
+  it("refuses to disclose with the wrong key", () => {
+    expect(() => discloseForCiphertext(ct, generateEciesKeys().secretKeyHex)).toThrow();
+  });
+
+  it("does not reveal the merchant's secret", () => {
+    const shared = discloseForCiphertext(ct, merchant.secretKeyHex);
+    expect(shared).not.toContain(merchant.secretKeyHex);
+    expect(shared).toMatch(/^[0-9a-f]{64}$/);
   });
 });

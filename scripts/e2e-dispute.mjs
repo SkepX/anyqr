@@ -3,24 +3,32 @@
 //   user      placeOrder
 //   merchant  acceptOrder
 //   user      raiseDispute      -> Disputed, frozen for both sides
-//   admin     resolveDispute    -> pays one side in full, no fee taken
+//   resolvers resolveDispute    -> pays one side in full, no fee taken,
+//                                 signed by a threshold of resolvers
 //
 // The assertions that matter are the refusals: once frozen, neither party
-// can move the escrow, and only the admin key can end it.
-import { randomBytes } from "node:crypto";
+// can move the escrow, and one resolver alone cannot end it.
+//
+// Set RESOLVER_PKHS to the .wallets/resolver{1,2,3} keys (and
+// RESOLVER_THRESHOLD=2) to run the real 2-of-3; unset, the resolver set is
+// the admin alone and the ruling is a single signature.
+import { createHash, randomBytes } from "node:crypto";
 import {
   acceptOrder,
   aidFromKey,
   confirmAndRelease,
   createClient,
   generateEciesKeys,
+  missingSigners,
   raiseDispute,
   resolveDispute,
+  settlementFromEnv,
+  withWitnesses,
 } from "@qrpay/sdk";
 import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { paymentCredentialOf } from "@lucid-evolution/lucid";
-import { withFreshWallet, scanTx, network, describeSdkError, waitGone, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
+import { paymentCredentialOf, walletFromSeed } from "@lucid-evolution/lucid";
+import { bfApi, loadSeed, withFreshWallet, scanTx, network, describeSdkError, waitGone, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 
 const POLICY = process.env.TUSDC_POLICY_ID;
 const NAME = process.env.TUSDC_ASSET_NAME;
@@ -42,7 +50,7 @@ const escrowRef = await escrowRefFromEnv(
 const KEY = process.env.BLOCKFROST_PROJECT_ID;
 const bf = async (path) => {
   for (let i = 0; i < 20; i++) {
-    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0${path}`, {
+    const r = await fetch(`${bfApi()}${path}`, {
       headers: { project_id: KEY },
     });
     if (r.ok) return r.json();
@@ -58,10 +66,14 @@ const check = (n, ok, extra = "") =>
 const admin = await withFreshWallet("admin");
 const adminAddr = await admin.wallet().address();
 const adminPkh = paymentCredentialOf(adminAddr).hash;
+// The same set the validator was parameterised with, or every placeOrder
+// would be refused at mint for naming a different court.
+const RESOLVERS = settlementFromEnv(process.env, network(), adminPkh).resolvers;
 const cfg = (lucid) => ({
   lucid, validator,
   usdc: { policyId: POLICY, assetName: NAME },
   adminPkh,
+  resolvers: RESOLVERS,
   ...(escrowRef ? { escrowRef } : {}),
   fee: { bps: FEE_BPS, address: adminAddr },
 });
@@ -167,19 +179,69 @@ if (!merchantResolve.isErr()) {
 check("frozen: the merchant cannot resolve it in their own favour", merchantBlocked);
 console.log();
 
-/* -- the admin rules for the buyer -------------------------------------- */
+/* -- the resolvers rule for the buyer ----------------------------------- */
 // The winner's FULL address. Rebuilding one from the datum's key hash
 // produces an enterprise address the buyer's wallet does not track, so the
 // refund would be theirs and invisible — which is exactly what this test
 // caught on Preprod.
 const userAddr = await (await withFreshWallet("user")).wallet().address();
-const resolveTx = await step("4 admin resolveDispute -> buyer", async () =>
-  resolveDispute(createClient(cfg(await withFreshWallet("admin")))).execute({
+// What the ruling commits to. In the app it is the hash of the evidence
+// record; here any 32 bytes show that it rides on chain.
+const EVIDENCE = createHash("sha256").update(`e2e evidence ${orderId}`).digest("hex");
+let resolveTx;
+if (RESOLVERS.threshold === 1 && RESOLVERS.keys[0] === adminPkh) {
+  resolveTx = await step("4 admin resolveDispute -> buyer", async () =>
+    resolveDispute(createClient(cfg(await withFreshWallet("admin")))).execute({
+      orderId,
+      toMerchant: false,
+      targetAddress: userAddr,
+      evidenceHash: EVIDENCE,
+    }),
+  );
+} else {
+  // The co-signing path the app takes: one wallet builds and pays the fee,
+  // naming the resolvers who will sign; each adds a partial signature; the
+  // witnesses are joined by the same helper the server uses.
+  const keyOf = {};
+  for (const n of ["resolver1", "resolver2", "resolver3"]) {
+    const w = walletFromSeed(loadSeed(n), { network: network() });
+    keyOf[paymentCredentialOf(w.address).hash] = w.paymentKey;
+  }
+  const signers = RESOLVERS.keys.filter((k) => keyOf[k]).slice(0, RESOLVERS.threshold);
+  check("co-sign: this run holds enough resolver keys", signers.length === RESOLVERS.threshold);
+  const builderLucid = await withFreshWallet("admin");
+  const built = await resolveDispute(createClient(cfg(builderLucid))).prepare({
     orderId,
     toMerchant: false,
     targetAddress: userAddr,
-  }),
-);
+    signers,
+    evidenceHash: EVIDENCE,
+  });
+  if (built.isErr()) throw new Error(`resolve build failed: ${describeSdkError(built.error)}`);
+  const txCbor = built.value.toCBOR();
+  const feeWitness = await built.value.partialSign.withWallet();
+  const resolverWitnesses = [];
+  for (const k of signers) resolverWitnesses.push(await built.value.partialSign.withPrivateKey(keyOf[k]));
+  check(
+    "co-sign: every named resolver is missing before they sign",
+    missingSigners(txCbor, [feeWitness]).length === signers.length,
+  );
+  const provider = builderLucid.config().provider;
+  // The refusal that matters: a ruling with one resolver's signature where
+  // the order needs two must not land.
+  let shortRefused = false;
+  try {
+    await provider.submitTx(withWitnesses(txCbor, [feeWitness, resolverWitnesses[0]]));
+  } catch {
+    shortRefused = true;
+  }
+  check(`co-sign: one resolver alone cannot settle a ${RESOLVERS.threshold}-of-${RESOLVERS.keys.length}`, shortRefused);
+  check("co-sign: nobody is missing once the threshold has signed", missingSigners(txCbor, resolverWitnesses).length === 0);
+  const txHash = await provider.submitTx(withWitnesses(txCbor, [feeWitness, ...resolverWitnesses]));
+  console.log(`[4 resolvers ${RESOLVERS.threshold}-of-${RESOLVERS.keys.length} resolveDispute -> buyer] ${txHash}`);
+  console.log(`      ${scanTx(txHash)}`);
+  resolveTx = { txHash };
+}
 const gone = await waitGone(userClient, orderId);
 check(
   "resolved: the order has left the escrow",
@@ -217,6 +279,12 @@ check(
     (o.amount ?? []).some((a) => a.unit === unit),
   ).length === 1,
 );
+
+// The ruling's evidence hash is on chain, in the transaction the resolvers
+// signed — so it cannot later be attached to evidence it did not see.
+const meta = await bf(`/txs/${resolveTx.txHash}/metadata`);
+const msg = (meta ?? []).find((m) => String(m.label) === "674")?.json_metadata?.msg;
+check("resolved: the ruling commits to its evidence on chain", msg?.[3] === EVIDENCE, `msg[3] = ${msg?.[3]}`);
 
 console.log(`\n=== ${pass} passed, ${fail} failed ===`);
 process.exit(fail ? 1 : 0);

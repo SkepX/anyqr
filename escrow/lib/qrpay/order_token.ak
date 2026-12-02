@@ -19,7 +19,7 @@
 use aiken/collection/list
 use cardano/assets.{PolicyId, Value, flatten, quantity_of}
 use cardano/transaction.{Input, Output}
-use qrpay/types.{Order, Placed}
+use qrpay/types.{Order, Placed, Settlement}
 
 /// The token's asset name is the order id, so one order has exactly one
 /// token and nobody can choose which order they are minting for.
@@ -71,6 +71,7 @@ pub fn opens_honestly(
   order: Order,
   fee_addr: ByteArray,
   min_fee_bps: Int,
+  settlement: Settlement,
   now: Int,
   locked: Value,
 ) -> Bool {
@@ -94,6 +95,14 @@ pub fn opens_honestly(
     (order.resolver_threshold >= 1)?,
     (order.resolver_threshold <= list.length(order.resolvers))?,
     (list.length(list.unique(order.resolvers)) == list.length(order.resolvers))?,
+    // AND WHICH resolvers, and which stablecoin. The shape checks above
+    // keep a deployment's own parameters sane; these stop a buyer choosing
+    // the people who will judge their dispute, or the coin they pay in.
+    // See `Settlement`.
+    (order.resolvers == settlement.resolvers)?,
+    (order.resolver_threshold == settlement.resolver_threshold)?,
+    (order.usdc_policy == settlement.stablecoin_policy)?,
+    (order.usdc_name == settlement.stablecoin_name)?,
     // THE FEE IS NOT THE BUYER'S TO CHOOSE. Both the rate and the
     // destination are fixed by the deployed parameters.
     (order.fee_addr == fee_addr)?,

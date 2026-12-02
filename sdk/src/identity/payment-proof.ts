@@ -196,12 +196,57 @@ export function matchPaymentProof(
     boundTo: string;
     fields: unknown;
     usedProofIds?: ReadonlySet<string>;
+    usedReferences?: ReadonlySet<string>;
     /**
      * What the alert template says about these fields. Defaults to a VPA,
      * a precise time, and "supporting" — the safe reading of a proof that
      * arrives without one.
      */
-    source?: { payeeKind: PayeeKind; precision: "day" | "second"; strength: Strength };
+    source?: PaymentSource;
+  },
+): PaymentMatch {
+  const reasons: string[] = [];
+  const verdict = verifyReclaimProof(proof, opts);
+  if (!verdict.valid) reasons.push(...verdict.reasons);
+  if (!verdict.bound)
+    reasons.push("proof is not bound to the merchant presenting it");
+
+  const checked = checkPaymentFields(opts.fields, expect, {
+    proofId: verdict.identifier,
+    usedProofIds: opts.usedProofIds,
+    usedReferences: opts.usedReferences,
+    source: opts.source,
+  });
+  reasons.push(...checked.reasons);
+  return { ...checked, ok: reasons.length === 0, reasons };
+}
+
+/** What an alert template says about the fields it produced. */
+export type PaymentSource = {
+  payeeKind: PayeeKind;
+  precision: "day" | "second";
+  strength: Strength;
+};
+
+/**
+ * The order checks alone, for a proof whose cryptography someone else
+ * already verified — a Reclaim Builder result, which `results.receive`
+ * checks before anything reaches here.
+ *
+ * Replay is refused twice over. `usedProofIds` stops the same proof
+ * settling two orders; `usedReferences` stops the same PAYMENT doing it
+ * through two different proofs, which is the stronger check, because a
+ * merchant can prove one alert as many times as they like and every proof
+ * gets a fresh identifier.
+ */
+export function checkPaymentFields(
+  fields: unknown,
+  expect: PaymentExpectation,
+  opts: {
+    proofId: string | null;
+    usedProofIds?: ReadonlySet<string>;
+    usedReferences?: ReadonlySet<string>;
+    source?: PaymentSource;
   },
 ): PaymentMatch {
   const source = opts.source ?? {
@@ -211,19 +256,14 @@ export function matchPaymentProof(
   };
   const reasons: string[] = [];
 
-  const verdict = verifyReclaimProof(proof, opts);
-  if (!verdict.valid) reasons.push(...verdict.reasons);
-  if (!verdict.bound)
-    reasons.push("proof is not bound to the merchant presenting it");
-
-  const parsed = PaymentFields.safeParse(opts.fields);
+  const parsed = PaymentFields.safeParse(fields);
   if (!parsed.success) {
     reasons.push(
       `extracted fields are not usable: ${parsed.error.issues
         .map((i) => `${i.path.join(".")} ${i.message}`)
         .join(", ")}`,
     );
-    return { ok: false, reasons, fields: null, proofId: verdict.identifier, strength: source.strength };
+    return { ok: false, reasons, fields: null, proofId: opts.proofId, strength: source.strength };
   }
   const f = parsed.data;
 
@@ -270,9 +310,11 @@ export function matchPaymentProof(
   else if (at > expect.notAfter)
     reasons.push("payment is after the order's window closed");
 
-  if (verdict.identifier && opts.usedProofIds?.has(verdict.identifier))
+  if (opts.usedReferences?.has(f.reference))
+    reasons.push(`payment ${f.reference} already settled another order`);
+  if (opts.proofId && opts.usedProofIds?.has(opts.proofId))
     reasons.push("this proof already settled another order");
-  else if (!opts.usedProofIds)
+  else if (!opts.usedProofIds && !opts.usedReferences)
     reasons.push(
       "no record of spent proofs was supplied, so reuse could not be ruled out",
     );
@@ -281,7 +323,7 @@ export function matchPaymentProof(
     ok: reasons.length === 0,
     reasons,
     fields: f,
-    proofId: verdict.identifier,
+    proofId: opts.proofId,
     strength: source.strength,
   };
 }

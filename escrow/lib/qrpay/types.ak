@@ -1,6 +1,23 @@
 use aiken/crypto.{VerificationKeyHash}
 use cardano/assets.{AssetName, PolicyId}
 
+/// What every order at one deployment settles in, and who settles its
+/// disputes. A validator PARAMETER, like the fee address.
+///
+/// WHY PINNED. The order datum carries the stablecoin and the resolver set,
+/// and the buyer writes the datum. Checking only their SHAPE let a buyer
+/// lock a worthless token under the right quantity, or name themselves the
+/// sole resolver — then, once a merchant had paid the shop in real money,
+/// raise a dispute and resolve it to themselves. Pinned here, every order
+/// at this address settles in one stablecoin under one resolver set, and
+/// changing either is a new deployment at a new address.
+pub type Settlement {
+  stablecoin_policy: PolicyId,
+  stablecoin_name: AssetName,
+  resolvers: List<VerificationKeyHash>,
+  resolver_threshold: Int,
+}
+
 /// Lifecycle of a single escrow order.
 ///
 /// Placed    -> user locked USDC; awaiting a merchant to accept.

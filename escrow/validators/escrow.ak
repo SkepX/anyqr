@@ -19,8 +19,8 @@ use cardano/transaction.{
   InlineDatum, Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use qrpay/helpers.{
-  find_continuing_output, keeps_resolve_deadline, lower_bound, pays_out,
-  count_signed, preserves_escrow, signed_by, value_paid_to_pkh,
+  count_signed, find_continuing_output, keeps_resolve_deadline, lower_bound,
+  pays_out, preserves_escrow, signed_by, value_paid_to_pkh,
 }
 use qrpay/order_token.{
   burns_one, holds_token, input_holds_token, mints_nothing, mints_one,
@@ -29,7 +29,7 @@ use qrpay/order_token.{
 use qrpay/types.{
   Accept, Accepted, Action, CancelUnaccepted, Complete, ConfirmAndRelease,
   Disputed, MarkPaid, Order, Paid, Placed, RaiseDispute, Refund, Resolve,
-  SetPaymentAddr, TimeoutRefund,
+  SetPaymentAddr, Settlement, TimeoutRefund,
 }
 
 /// The escrow, parameterised by where the protocol fee goes and the least
@@ -42,7 +42,11 @@ use qrpay/types.{
 /// one audited validator serves Preprod and mainnet, and changing the fee
 /// produces a new address while orders already placed keep settling under
 /// the one they were placed with.
-validator escrow(fee_addr: VerificationKeyHash, min_fee_bps: Int) {
+validator escrow(
+  fee_addr: VerificationKeyHash,
+  min_fee_bps: Int,
+  settlement: Settlement,
+) {
   /// Lock an order: mint its token and let the policy read the datum.
   ///
   /// This is the only moment the chain can check a datum being CREATED.
@@ -80,6 +84,7 @@ validator escrow(fee_addr: VerificationKeyHash, min_fee_bps: Int) {
           order,
           fee_addr,
           min_fee_bps,
+          settlement,
           lower_bound(tx.validity_range),
           locked.value,
         )?,
@@ -363,13 +368,19 @@ validator escrow(fee_addr: VerificationKeyHash, min_fee_bps: Int) {
       // receive the fee portion too, which is a rounding-scale overpay and
       // never a loss to the user.
       Resolve { to_merchant } -> {
+        // The order ends, so its token ends with it, as on every other
+        // terminal branch. Left unburned, the token could be re-locked
+        // under a datum the minting policy never saw — and a token at this
+        // address is exactly what vouches for a datum.
+        expect burns_one(tx.mint, own_policy, token)?
         expect order.status == Disputed
         // A threshold of DISTINCT resolvers, not one admin key. The old
         // single signature was one point of failure for a wrong decision;
         // `admin` is no longer consulted at all, so holding it alone
         // settles nothing.
         expect order.resolver_threshold >= 1
-        expect count_signed(signers, order.resolvers) >= order.resolver_threshold
+        expect
+          count_signed(signers, order.resolvers) >= order.resolver_threshold
         let target = if to_merchant {
           expect Some(m) = order.merchant
           m
@@ -455,6 +466,16 @@ const t_fee_pkh: ByteArray =
 
 /// A CESR qb64 AID as ASCII bytes — 44 characters, code E.
 const t_merchant_aid: ByteArray = "EGQ3s6w4RlEz_7Y7dSc6jbVIxVhGXXnbA_01nGzVvZ2F"
+
+/// The deployment's settlement, matching `t_base_order`.
+fn t_settlement() -> Settlement {
+  Settlement {
+    stablecoin_policy: t_usdc_policy,
+    stablecoin_name: t_usdc_name,
+    resolvers: [t_admin_pkh, t_admin2_pkh, t_admin3_pkh],
+    resolver_threshold: 2,
+  }
+}
 
 fn t_escrow_addr() -> Address {
   Address { payment_credential: Script(t_escrow_hash), stake_credential: None }
@@ -567,6 +588,7 @@ test accept_happy_path() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Accept {
       merchant: t_merchant_pkh,
@@ -600,6 +622,7 @@ test accept_fails_without_merchant_signature() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Accept {
       merchant: t_merchant_pkh,
@@ -633,6 +656,7 @@ test accept_fails_after_deadline() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Accept {
       merchant: t_merchant_pkh,
@@ -659,6 +683,7 @@ test cancel_unaccepted_happy_path() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     CancelUnaccepted,
     input.output_reference,
@@ -686,6 +711,7 @@ test cancel_fails_if_accepted() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     CancelUnaccepted,
     input.output_reference,
@@ -716,7 +742,15 @@ test mark_paid_happy_path() {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(1_500_000, 1_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), MarkPaid, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    MarkPaid,
+    input.output_reference,
+    tx,
+  )
 }
 
 test complete_happy_path() {
@@ -738,7 +772,15 @@ test complete_happy_path() {
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Complete, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Complete,
+    input.output_reference,
+    tx,
+  )
 }
 
 test complete_fails_before_dispute_deadline() fail {
@@ -759,7 +801,15 @@ test complete_fails_before_dispute_deadline() fail {
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(2_500_000, 2_600_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Complete, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Complete,
+    input.output_reference,
+    tx,
+  )
 }
 
 test complete_fails_underpaid() fail {
@@ -780,7 +830,15 @@ test complete_fails_underpaid() fail {
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Complete, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Complete,
+    input.output_reference,
+    tx,
+  )
 }
 
 // ----------------------------------------------------------------------------
@@ -817,6 +875,7 @@ test confirm_and_release_happy_path() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -844,6 +903,7 @@ test confirm_and_release_from_paid() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -866,6 +926,7 @@ test confirm_and_release_fails_without_user_signature() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -886,6 +947,7 @@ test confirm_and_release_fails_underpaid() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -908,6 +970,7 @@ test confirm_and_release_fails_paying_user() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -929,6 +992,7 @@ test confirm_and_release_fails_when_placed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -950,6 +1014,7 @@ test confirm_and_release_fails_when_disputed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -977,6 +1042,7 @@ test set_payment_addr_happy_path() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     SetPaymentAddr { encrypted: t_ciphertext },
     input.output_reference,
@@ -999,6 +1065,7 @@ test set_payment_addr_fails_without_user_signature() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     SetPaymentAddr { encrypted: t_ciphertext },
     input.output_reference,
@@ -1021,6 +1088,7 @@ test set_payment_addr_fails_if_not_accepted() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     SetPaymentAddr { encrypted: t_ciphertext },
     input.output_reference,
@@ -1048,6 +1116,7 @@ test set_payment_addr_fails_if_escrow_drained() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     SetPaymentAddr { encrypted: t_ciphertext },
     input.output_reference,
@@ -1070,7 +1139,15 @@ test refund_happy_path_after_complete_deadline() {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(6_000_000, 6_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Refund, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Refund,
+    input.output_reference,
+    tx,
+  )
 }
 
 test refund_fails_before_complete_deadline() fail {
@@ -1083,7 +1160,15 @@ test refund_fails_before_complete_deadline() fail {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(3_000_000, 3_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Refund, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Refund,
+    input.output_reference,
+    tx,
+  )
 }
 
 /// INVERTED, deliberately. This test used to assert that a buyer COULD
@@ -1110,7 +1195,15 @@ test refund_fails_from_paid_even_after_the_deadline() fail {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(6_000_000, 6_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Refund, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Refund,
+    input.output_reference,
+    tx,
+  )
 }
 
 test refund_fails_without_user_signature() fail {
@@ -1123,7 +1216,15 @@ test refund_fails_without_user_signature() fail {
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(6_000_000, 6_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Refund, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Refund,
+    input.output_reference,
+    tx,
+  )
 }
 
 /// A refund pays the user. It is not a second route to the merchant.
@@ -1137,7 +1238,15 @@ test refund_fails_paying_merchant() fail {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(6_000_000, 6_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Refund, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Refund,
+    input.output_reference,
+    tx,
+  )
 }
 
 // ----------------------------------------------------------------------------
@@ -1164,6 +1273,7 @@ test raise_dispute_by_user() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1193,6 +1303,7 @@ test raise_dispute_by_merchant_from_paid() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1216,6 +1327,7 @@ test raise_dispute_fails_when_placed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1238,6 +1350,7 @@ test raise_dispute_fails_without_party_signature() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1266,6 +1379,7 @@ test resolve_to_merchant() {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh, t_admin2_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1273,6 +1387,7 @@ test resolve_to_merchant() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -1286,6 +1401,7 @@ test resolve_to_user() {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh, t_admin2_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1293,6 +1409,7 @@ test resolve_to_user() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: False },
     input.output_reference,
@@ -1308,6 +1425,7 @@ test resolve_fails_without_admin_signature() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1315,6 +1433,7 @@ test resolve_fails_without_admin_signature() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -1333,6 +1452,7 @@ test resolve_fails_if_not_disputed() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh, t_admin2_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1340,6 +1460,7 @@ test resolve_fails_if_not_disputed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -1354,6 +1475,7 @@ test resolve_fails_underpaid() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount - 1)],
     extra_signatories: [t_admin_pkh, t_admin2_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1361,6 +1483,7 @@ test resolve_fails_underpaid() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -1406,6 +1529,7 @@ test accept_fails_with_empty_aid() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     t_accept(#"", 1_000_000),
     input.output_reference,
@@ -1428,6 +1552,7 @@ test accept_fails_if_datum_aid_differs() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     t_accept(t_merchant_aid, 1_000_000),
     input.output_reference,
@@ -1450,6 +1575,7 @@ test accept_fails_if_ceiling_below_order() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     t_accept(t_merchant_aid, 999_999),
     input.output_reference,
@@ -1471,6 +1597,7 @@ test accept_allows_a_ceiling_above_the_order() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     t_accept(t_merchant_aid, 50_000_000),
     input.output_reference,
@@ -1497,6 +1624,7 @@ test set_payment_addr_fails_if_aid_changed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     SetPaymentAddr { encrypted: t_ciphertext },
     input.output_reference,
@@ -1532,6 +1660,7 @@ test confirm_and_release_splits_the_fee() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1553,6 +1682,7 @@ test confirm_and_release_fails_without_the_fee_output() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1577,6 +1707,7 @@ test confirm_and_release_fails_if_merchant_shorted() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1600,6 +1731,7 @@ test confirm_and_release_fails_if_fee_underpaid() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1623,6 +1755,7 @@ test release_with_zero_fee_needs_no_fee_output() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1649,7 +1782,15 @@ test complete_splits_the_fee() {
     extra_signatories: [t_merchant_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
   }
-  escrow.spend(t_fee_pkh, 0, Some(order), Complete, input.output_reference, tx)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Complete,
+    input.output_reference,
+    tx,
+  )
 }
 
 /// Rounding favours the merchant: 1 bps of 1_000_000 is 100 exactly, but
@@ -1688,6 +1829,7 @@ test fee_rounding_never_shorts_the_merchant() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     ConfirmAndRelease,
     input.output_reference,
@@ -1710,6 +1852,7 @@ test raise_dispute_fails_if_fee_changed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1731,6 +1874,7 @@ test raise_dispute_fails_if_fee_address_changed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -1750,6 +1894,7 @@ test resolve_takes_no_fee() {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh, t_admin2_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -1757,6 +1902,7 @@ test resolve_takes_no_fee() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: False },
     input.output_reference,
@@ -1791,6 +1937,7 @@ test mark_paid_fails_with_a_sixty_second_window() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     MarkPaid,
     input.output_reference,
@@ -1805,6 +1952,7 @@ test mark_paid_accepts_the_fifteen_minute_floor() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     MarkPaid,
     input.output_reference,
@@ -1821,6 +1969,7 @@ test mark_paid_accepts_the_thirty_minute_ceiling() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     MarkPaid,
     input.output_reference,
@@ -1837,6 +1986,7 @@ test mark_paid_fails_beyond_thirty_minutes() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     MarkPaid,
     input.output_reference,
@@ -1870,6 +2020,7 @@ test timeout_refund_pays_the_buyer_with_no_signature() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     TimeoutRefund,
     input.output_reference,
@@ -1892,6 +2043,7 @@ test timeout_refund_fails_before_the_deadline() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     TimeoutRefund,
     input.output_reference,
@@ -1915,6 +2067,7 @@ test timeout_refund_fails_if_not_disputed() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     TimeoutRefund,
     input.output_reference,
@@ -1937,6 +2090,7 @@ test timeout_refund_fails_if_it_pays_the_merchant() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     TimeoutRefund,
     input.output_reference,
@@ -1959,6 +2113,7 @@ test timeout_refund_fails_if_the_buyer_is_shorted() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     TimeoutRefund,
     input.output_reference,
@@ -1986,6 +2141,7 @@ test raise_dispute_fails_without_the_resolve_clock() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -2013,6 +2169,7 @@ test raise_dispute_fails_if_the_clock_is_pushed_out() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -2040,6 +2197,7 @@ test raise_dispute_fails_if_the_clock_is_pulled_in() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -2072,6 +2230,7 @@ test raise_dispute_fails_after_the_window_closes() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     RaiseDispute,
     input.output_reference,
@@ -2133,6 +2292,7 @@ test lock_mints_the_order_token() {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2147,6 +2307,7 @@ test lock_refuses_a_buyer_chosen_fee_address() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2159,6 +2320,7 @@ test lock_refuses_a_fee_below_the_minimum() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2170,6 +2332,7 @@ test lock_accepts_a_fee_above_the_minimum() {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2183,6 +2346,7 @@ test lock_refuses_a_deadline_in_the_past() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2200,6 +2364,7 @@ test lock_refuses_deadlines_out_of_order() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2229,7 +2394,7 @@ test lock_refuses_a_datum_claiming_more_than_is_locked() fail {
     outputs: [out],
     validity_range: interval.between(1_000_000, 1_500_000),
   }
-  escrow.mint(t_fee_pkh, 25, Void, t_escrow_hash, tx)
+  escrow.mint(t_fee_pkh, 25, t_settlement(), Void, t_escrow_hash, tx)
 }
 
 /// Two tokens would be two claims on one order.
@@ -2238,6 +2403,7 @@ test lock_refuses_minting_two() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 2, 1_500_000),
@@ -2250,6 +2416,7 @@ test lock_refuses_a_pre_accepted_order() fail {
   escrow.mint(
     t_fee_pkh,
     25,
+    t_settlement(),
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
@@ -2285,6 +2452,7 @@ test spend_refuses_an_untokened_utxo() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     CancelUnaccepted,
     input.output_reference,
@@ -2306,6 +2474,7 @@ test terminal_branch_must_burn_the_token() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     CancelUnaccepted,
     input.output_reference,
@@ -2331,7 +2500,7 @@ test mint_handler_permits_a_burn() {
     extra_signatories: [t_user_pkh],
     validity_range: interval.between(1_000_000, 1_500_000),
   }
-  escrow.mint(t_fee_pkh, 0, Void, t_escrow_hash, tx)
+  escrow.mint(t_fee_pkh, 0, t_settlement(), Void, t_escrow_hash, tx)
 }
 
 /// Moving the token out on a continuing branch would leave a UTxO the
@@ -2363,6 +2532,7 @@ test continuing_branch_must_keep_the_token() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Accept {
       merchant: t_merchant_pkh,
@@ -2391,6 +2561,7 @@ test resolve_accepts_the_threshold_exactly() {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     // Two of three, the threshold exactly.
     extra_signatories: [t_admin2_pkh, t_admin3_pkh],
@@ -2399,6 +2570,7 @@ test resolve_accepts_the_threshold_exactly() {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -2412,6 +2584,7 @@ test resolve_rejects_one_short_of_the_threshold() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     // One resolver, where two are required. This is the whole point: the
     // previous validator accepted exactly this.
@@ -2421,6 +2594,7 @@ test resolve_rejects_one_short_of_the_threshold() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -2434,6 +2608,7 @@ test resolve_rejects_a_stranger_making_up_the_count() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     // Two signatures, but only one belongs to a resolver. A count of
     // signatories rather than of RESOLVERS would pass this.
@@ -2443,6 +2618,7 @@ test resolve_rejects_a_stranger_making_up_the_count() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -2453,12 +2629,15 @@ test resolve_rejects_a_stranger_making_up_the_count() fail {
 test resolve_rejects_the_old_admin_key_alone() fail {
   // `admin` is retained in the datum so field order stays append-only,
   // but it is no longer consulted. Whoever holds it settles nothing.
-  let order =
-    Order { ..t_disputed_order(), resolvers: [t_admin2_pkh, t_admin3_pkh] }
+  let order = Order {
+    ..t_disputed_order(),
+    resolvers: [t_admin2_pkh, t_admin3_pkh],
+  }
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -2466,6 +2645,7 @@ test resolve_rejects_the_old_admin_key_alone() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -2483,6 +2663,7 @@ test resolve_rejects_a_zero_threshold() fail {
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -2490,6 +2671,7 @@ test resolve_rejects_a_zero_threshold() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
@@ -2500,16 +2682,16 @@ test resolve_rejects_a_zero_threshold() fail {
 test resolve_rejects_a_duplicated_resolver_meeting_the_count() fail {
   // [A, A, B] with a threshold of 2 is a 1-of-3 that READS as a 2-of-3.
   // Counting distinct resolvers is what stops A alone from settling it.
-  let order =
-    Order {
-      ..t_disputed_order(),
-      resolvers: [t_admin_pkh, t_admin_pkh, t_admin2_pkh],
-      resolver_threshold: 2,
-    }
+  let order = Order {
+    ..t_disputed_order(),
+    resolvers: [t_admin_pkh, t_admin_pkh, t_admin2_pkh],
+    resolver_threshold: 2,
+  }
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
     inputs: [input],
+    mint: t_burn(order),
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_admin_pkh],
     validity_range: interval.between(4_000_000, 4_500_000),
@@ -2517,9 +2699,117 @@ test resolve_rejects_a_duplicated_resolver_meeting_the_count() fail {
   escrow.spend(
     t_fee_pkh,
     0,
+    t_settlement(),
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
     tx,
+  )
+}
+
+// ----------------------------------------------------------------------------
+// The settlement is the deployment's, not the buyer's
+// ----------------------------------------------------------------------------
+//
+// THE ATTACK. A buyer writes the datum. Choosing themselves as the only
+// resolver, they place an order, a merchant accepts it and pays the shop
+// in real money, and the buyer raises a dispute and resolves it to
+// themselves. The shape checks alone allowed it: a 1-of-1 of one distinct
+// key is a perfectly well-formed resolver set.
+
+test lock_rejects_a_buyer_chosen_resolver_set() fail {
+  let order = Order {
+    ..t_honest_lock(),
+    resolvers: [t_user_pkh],
+    resolver_threshold: 1,
+  }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+/// The right keys at a lower threshold is still a weaker court.
+test lock_rejects_a_lowered_threshold() fail {
+  let order = Order { ..t_honest_lock(), resolver_threshold: 1 }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+/// A worthless token in the right quantity: the merchant would pay the
+/// shop and be released something that buys nothing.
+test lock_rejects_another_stablecoin() fail {
+  let order = Order { ..t_honest_lock(), usdc_policy: #"bbbb" }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+test lock_rejects_another_asset_name() fail {
+  let order = Order { ..t_honest_lock(), usdc_name: "FAKE" }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+/// Resolve ends the order, so it burns the token like every terminal
+/// branch. Left alive, the token could vouch for a datum the policy never
+/// read.
+test resolve_fails_without_burning_the_token() fail {
+  let order = t_disputed_order()
+  let input = t_escrow_utxo(order)
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [input],
+    outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
+    extra_signatories: [t_admin_pkh, t_admin2_pkh],
+    validity_range: interval.between(4_000_000, 4_500_000),
+  }
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Resolve { to_merchant: True },
+    input.output_reference,
+    tx,
+  )
+}
+
+/// Different keys at the deployment's own threshold: only the key check
+/// can catch this one, so it is the test that keeps that check honest.
+test lock_rejects_other_resolvers_at_the_same_threshold() fail {
+  let order = Order {
+    ..t_honest_lock(),
+    resolvers: [t_user_pkh, t_merchant_pkh, t_admin3_pkh],
+    resolver_threshold: 2,
+  }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
   )
 }

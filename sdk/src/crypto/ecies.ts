@@ -177,6 +177,58 @@ export function decryptAsMerchant(
   return new TextDecoder().decode(plain);
 }
 
+/**
+ * The ECDH output of ONE ciphertext, so a merchant can let someone else
+ * open exactly that message.
+ *
+ * A dispute needs the shop's address — resolvers cannot judge "did the
+ * merchant pay this shop?" without it — but it was encrypted to the
+ * merchant alone. Revealing the merchant's ECIES secret would open every
+ * order they ever took. This reveals the shared secret of one exchange
+ * instead, which opens this ciphertext and nothing else: every ciphertext
+ * has its own ephemeral key.
+ *
+ * It is checkable, too. `openWithDisclosure` derives the key from it and
+ * Poly1305 authenticates what comes out, so a merchant cannot disclose a
+ * value that opens the on-chain ciphertext to some other shop.
+ */
+export function discloseForCiphertext(
+  ciphertextHex: string,
+  secretKeyHex: string,
+): string {
+  const { ephemeralPub } = splitCiphertext(ciphertextHex);
+  const shared = secp256k1
+    .getSharedSecret(fromHex(secretKeyHex), ephemeralPub)
+    .slice(1);
+  // Prove it opens the message before handing it out.
+  openWithDisclosure(ciphertextHex, toHex(shared));
+  return toHex(shared);
+}
+
+/** Open a ciphertext with the shared secret `discloseForCiphertext` gave. */
+export function openWithDisclosure(ciphertextHex: string, sharedHex: string): string {
+  if (!/^[0-9a-fA-F]{64}$/.test(sharedHex))
+    throw new Error("a disclosure is a 32-byte shared secret, 64 hex characters");
+  const { ephemeralPub, nonce, body } = splitCiphertext(ciphertextHex);
+  const key = deriveKey(fromHex(sharedHex), ephemeralPub);
+  return new TextDecoder().decode(xchacha20poly1305(key, nonce).decrypt(body));
+}
+
+function splitCiphertext(ciphertextHex: string) {
+  const blob = fromHex(ciphertextHex);
+  if (blob.length < MIN_CIPHERTEXT_BYTES)
+    throw new Error(
+      `ciphertext is ${blob.length} bytes, shorter than the ${MIN_CIPHERTEXT_BYTES}-byte minimum`,
+    );
+  const ephemeralPub = blob.slice(0, EPHEMERAL_BYTES);
+  secp256k1.Point.fromBytes(ephemeralPub).assertValidity();
+  return {
+    ephemeralPub,
+    nonce: blob.slice(EPHEMERAL_BYTES, EPHEMERAL_BYTES + NONCE_BYTES),
+    body: blob.slice(EPHEMERAL_BYTES + NONCE_BYTES),
+  };
+}
+
 /** How long a ciphertext will be, in hex characters, for a given address. */
 export const ciphertextHexLength = (plaintextBytes: number): number =>
   (EPHEMERAL_BYTES + NONCE_BYTES + TAG_BYTES + plaintextBytes) * 2;

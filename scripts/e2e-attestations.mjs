@@ -29,7 +29,7 @@ import {
 import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
-import { withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
+import { bfApi, withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 
 const POLICY = process.env.TUSDC_POLICY_ID;
 const NAME = process.env.TUSDC_ASSET_NAME;
@@ -52,7 +52,7 @@ const check = (n, ok, extra = "") =>
 
 const bf = async (path) => {
   for (let i = 0; i < 24; i++) {
-    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0${path}`, {
+    const r = await fetch(`${bfApi()}${path}`, {
       headers: { project_id: KEY },
     });
     if (r.ok) return r.json();

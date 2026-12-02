@@ -22,3 +22,6 @@ architecture.txt
 .alerts/
 
 __pycache__/
+
+# Local dispute records (dev mode, unsealed)
+.disputes/

@@ -7,6 +7,7 @@ import {
   parseBankDate,
   namesAgree,
   maskedVpaMatches,
+  checkPaymentFields,
   type PaymentExpectation,
 } from "../index.js";
 
@@ -378,5 +379,48 @@ describe("namesAgree", () => {
   it("does not match different merchants", () => {
     expect(namesAgree("BLINKIT", "ZEPTO")).toBe(false);
     expect(namesAgree("", "ZEPTO")).toBe(false);
+  });
+});
+
+describe("checkPaymentFields replay", () => {
+  const order: PaymentExpectation = {
+    orderId: "o",
+    payeeVpa: "shop@okaxis",
+    fiatAmount: 25_000n,
+    notBefore: Date.parse("2026-11-20T07:00:00Z"),
+    notAfter: Date.parse("2026-11-21T07:00:00Z"),
+  };
+  const fields = {
+    amount: "250.00",
+    reference: "123456789012",
+    payee: "shop@okaxis",
+    paidAt: "2026-11-20T08:00:00Z",
+  };
+
+  it("accepts a fresh payment", () => {
+    const r = checkPaymentFields(fields, order, {
+      proofId: "0xabc",
+      usedProofIds: new Set(),
+      usedReferences: new Set(),
+      source: { payeeKind: "vpa", precision: "second", strength: "decisive" },
+    });
+    expect(r).toMatchObject({ ok: true, strength: "decisive" });
+  });
+
+  it("refuses the same payment proven again under a new proof id", () => {
+    // Every Reclaim session mints a fresh identifier for the same alert;
+    // only the bank reference ties the two proofs to one payment.
+    const r = checkPaymentFields(fields, order, {
+      proofId: "0xnew",
+      usedProofIds: new Set(["0xabc"]),
+      usedReferences: new Set(["123456789012"]),
+    });
+    expect(r.ok).toBe(false);
+    expect(r.reasons.join(" ")).toMatch(/payment 123456789012 already settled/);
+  });
+
+  it("says so when it could not check reuse at all", () => {
+    const r = checkPaymentFields(fields, order, { proofId: null });
+    expect(r.reasons.join(" ")).toMatch(/reuse could not be ruled out/);
   });
 });

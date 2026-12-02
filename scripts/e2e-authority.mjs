@@ -41,7 +41,7 @@ import {
   publishAuthEnd,
 } from "@qrpay/sdk";
 import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
-import { withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
+import { bfApi, withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 
 const SCHEMA_URL =
   process.env.ANYQR_SCHEMA_OOBI ??
@@ -69,7 +69,7 @@ const check = (n, ok, extra = "") =>
 
 const bf = async (path) => {
   for (let i = 0; i < 24; i++) {
-    const r = await fetch(`https://cardano-preprod.blockfrost.io/api/v0${path}`, {
+    const r = await fetch(`${bfApi()}${path}`, {
       headers: { project_id: KEY },
     });
     if (r.ok) return r.json();

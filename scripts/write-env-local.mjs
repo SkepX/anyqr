@@ -25,6 +25,15 @@ for (const k of Object.keys(env)) if (process.env[k]) env[k] = process.env[k];
 for (const k of Object.keys(process.env))
   if (/^KERI(A)?_/.test(k) && !(k in env)) env[k] = process.env[k];
 
+// This file writes test seed phrases and test-only switches into a client
+// bundle's environment. That is a demo convenience on a testnet and a leak
+// on mainnet, so it refuses outright there; next.config.ts refuses the
+// build as well.
+if (String(env.CARDANO_NETWORK ?? "").trim().toLowerCase() === "mainnet") {
+  console.error("write-env-local: refusing on mainnet — it writes demo seeds and test switches. Set the app's env by hand.");
+  process.exit(1);
+}
+
 const seed = (f) => readFileSync(`${root}${f}`, "utf8").trim();
 const pick = (...names) => {
   for (const n of names) if (env[n]) return env[n];

@@ -1,6 +1,9 @@
 export * from "./types.js";
 export * from "./network.js";
 export * from "./tag.js";
+export * from "./resolution.js";
+export * from "./settlement.js";
+export type { Settlement } from "./blueprint.js";
 export * from "./qr/index.js";
 export * from "./quote.js";
 export * from "./crypto/ecies.js";
@@ -22,6 +25,7 @@ export { cancelUnaccepted } from "./actions/cancelUnaccepted.js";
 export { refund } from "./actions/refund.js";
 export { raiseDispute } from "./actions/raiseDispute.js";
 export { resolveDispute } from "./actions/resolveDispute.js";
+export { timeoutRefund } from "./actions/timeoutRefund.js";
 
 // Identity — CIP-0170 attestations (schema + a minimal anchor/read path)
 export { anchorIdentity, identityDigest, identityMetadata, parseIdentityMetadata, checkAnchorConformance, unverifiableOffline } from "./identity/anchor.js";
@@ -44,14 +48,14 @@ export { routeOrders, orderVisibility, headStartFor, HEAD_START_MS, OBSERVABILIT
 export type { RoutableOrder, RoutingOptions } from "./identity/routing.js";
 export { verifyReclaimProof, claimFromProof, bindingContext, reclaimIdentifier, reclaimSignData, recoverReclaimSigner, reclaimAttestors } from "./identity/reclaim.js";
 export type { ReclaimVerdict, VerifyReclaimOptions, ReclaimClaimInfo } from "./identity/reclaim.js";
-export { matchPaymentProof, maskedVpaMatches, namesAgree, parseMinorUnits, parsePaidAt, withUniquePaise, PaymentFields } from "./identity/payment-proof.js";
+export { matchPaymentProof, checkPaymentFields, maskedVpaMatches, namesAgree, parseMinorUnits, parsePaidAt, withUniquePaise, PaymentFields } from "./identity/payment-proof.js";
 export { BANKS, bankById, bankForSender, senderAddress, parseBankDate, istInstant, IST_OFFSET_MS } from "./identity/banks.js";
 export type { BankProfile, BankDateFormat } from "./identity/banks.js";
 export { ALERT_TEMPLATES, templatesFor, strengthOf, bankReadiness, banksReady, normaliseAlertText, parseAlert } from "./identity/bank-alerts.js";
 export type { AlertTemplate, ParsedAlert, PayeeKind, Provenance, Strength, TemplatePayee } from "./identity/bank-alerts.js";
 export { ALERT_PROVIDERS, alertProviderById, alertFromProof, unreadableProviders } from "./identity/alert-providers.js";
 export type { AlertProvider, ResponseMatch } from "./identity/alert-providers.js";
-export type { PaymentExpectation, PaymentMatch } from "./identity/payment-proof.js";
+export type { PaymentExpectation, PaymentMatch, PaymentSource } from "./identity/payment-proof.js";
 export type { IdentityDraft, Sealer } from "./identity/schema.js";
 export * from "./identity/schema.js";
 
@@ -65,6 +69,7 @@ export type { CancelParams } from "./actions/cancelUnaccepted.js";
 export type { RefundParams } from "./actions/refund.js";
 export type { RaiseDisputeParams } from "./actions/raiseDispute.js";
 export type { ResolveDisputeParams } from "./actions/resolveDispute.js";
+export type { TimeoutRefundParams } from "./actions/timeoutRefund.js";
 
 /* -- the identity state thread ---------------------------------------- */
 export {

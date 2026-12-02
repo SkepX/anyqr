@@ -19,6 +19,10 @@
  *   msg[0]  the tag, "anyqr/1" — the thing to declare in the footprint
  *   msg[1]  the flow step
  *   msg[2]  the order id, when the transaction belongs to an order
+ *   msg[3]  on `resolve` only: the SHA-256 of the evidence record the
+ *           resolvers decided on, or "no-evidence". Their signatures cover
+ *           it, so every ruling commits on chain to exactly what it was
+ *           based on — see `evidenceOfMessage`.
  *
  * The order id is unprefixed because it has to be. `placeOrder` permits an
  * id of up to 64 hex characters, which fills a CIP-20 line exactly — any
@@ -128,9 +132,12 @@ const utf8Length = (s: string): number => new TextEncoder().encode(s).length;
 export function messageMetadata(
   step: FlowStep,
   orderId?: string,
+  extra: readonly string[] = [],
 ): { msg: string[] } {
+  if (extra.length && !orderId)
+    throw new Error("extra message lines follow the order id, so they need one");
   const lines = [TAG, step];
-  if (orderId) lines.push(orderId);
+  if (orderId) lines.push(orderId, ...extra);
   for (const line of lines) {
     const n = utf8Length(line);
     if (n > MAX_LINE_BYTES)
@@ -164,4 +171,17 @@ export function stepOfMessage(meta: unknown): FlowStep | null {
 export function orderIdOfMessage(meta: unknown): string | null {
   if (!isAnyqrMessage(meta)) return null;
   return (meta as { msg: string[] }).msg[2] ?? null;
+}
+
+/**
+ * The evidence hash a `resolve` transaction committed to, or null.
+ *
+ * "no-evidence" reads as null too: a ruling made without a proof is a
+ * legitimate outcome (the merchant never produced one), and it is the
+ * absence a reader wants to see.
+ */
+export function evidenceOfMessage(meta: unknown): string | null {
+  if (stepOfMessage(meta) !== "resolve") return null;
+  const line = (meta as { msg: string[] }).msg[3];
+  return line && /^[0-9a-f]{64}$/.test(line) ? line : null;
 }
