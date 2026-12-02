@@ -137,7 +137,7 @@ export function DisputeProof({
     <p className="text-xs text-[color:var(--text-muted)] mt-3">
       Resolvers ({state.threshold} of {state.resolvers.length}) have until{" "}
       <span className="text-[color:var(--text)]">{when(state.resolveDeadline)}</span>. If none rules by
-      then, the buyer is refunded automatically.
+      then, the buyer can take a refund.
     </p>
   );
 

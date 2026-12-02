@@ -6,6 +6,7 @@ import { EvidenceDetails } from "../components/DisputeProof";
 import { fetchConfig, scanTxUrl, withTxLock } from "../lib/client-sdk";
 import {
   cosignRuling,
+  resubmitRuling,
   disputeState,
   proposeRuling,
   readEvidence,
@@ -238,6 +239,15 @@ function DisputeCard({
       if (s.proposal?.submittedTxHash) onSettled();
     });
 
+  const resubmit = () =>
+    run("Submitting the ruling…", async () => {
+      const p = state?.proposal;
+      if (!p) return;
+      const s = await resubmitRuling(o.orderId, p.id);
+      setState(s);
+      if (s.proposal?.submittedTxHash) onSettled();
+    });
+
   const proof = state?.proof;
   const proposal = state?.proposal;
   const iMustSign = !!proposal && !!me && proposal.missing.includes(me);
@@ -261,7 +271,7 @@ function DisputeCard({
       </div>
       <div className="text-xs text-[color:var(--text-muted)] mb-3">
         {o.resolverThreshold} of {o.resolvers.length} resolvers must sign
-        {o.resolveDeadline > 0 && <> · refunds the buyer automatically after {when(o.resolveDeadline)}</>}
+        {o.resolveDeadline > 0 && <> · if nobody rules by {when(o.resolveDeadline)}, the buyer can take a refund</>}
         {mine ? " · you are one of them" : me ? " · you are not a resolver for this order" : ""}
       </div>
 
@@ -327,6 +337,17 @@ function DisputeCard({
               <button onClick={cosign} disabled={!!step} className="btn btn-primary text-sm px-3 py-1.5 mt-2 disabled:opacity-50">
                 Co-sign this ruling
               </button>
+            )}
+            {proposal.missing.length === 0 && (
+              <div className="mt-2">
+                <p className="text-xs text-[color:var(--warning)]">
+                  Every resolver has signed, but the chain hasn&apos;t accepted it yet
+                  {proposal.submitError ? <>: {proposal.submitError.error.slice(0, 200)}</> : "."}
+                </p>
+                <button onClick={resubmit} disabled={!!step} className="btn btn-primary text-sm px-3 py-1.5 mt-2 disabled:opacity-50">
+                  Submit the ruling
+                </button>
+              </div>
             )}
           </div>
         ) : (

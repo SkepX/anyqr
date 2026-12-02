@@ -115,3 +115,8 @@ export async function cosignRuling(
   const witness = await api.signTx(proposal.txCbor, true);
   return call("/api/disputes/cosign", { orderId, proposalId: proposal.id, witness });
 }
+
+/** Submit a fully signed ruling again, after the chain refused it once. */
+export async function resubmitRuling(orderId: string, proposalId: string): Promise<DisputeState> {
+  return call("/api/disputes/submit", { orderId, proposalId });
+}

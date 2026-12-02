@@ -81,7 +81,8 @@ export type DisputeEvent =
       evidenceLine: string;
     }
   | { kind: "cosign"; at: number; proposalId: string; by: string; witness: string }
-  | { kind: "submitted"; at: number; proposalId: string; txHash: string };
+  | { kind: "submitted"; at: number; proposalId: string; txHash: string }
+  | { kind: "submit-failed"; at: number; proposalId: string; error: string };
 
 const PREFIX = "qrpay-disputes/";
 const useBlob = !!process.env.BLOB_READ_WRITE_TOKEN;
@@ -256,8 +257,12 @@ function requireDisputed(o: ChainOrder) {
 
 function reclaim() {
   const orgSecret = process.env.RECLAIM_ORG_SECRET?.trim();
-  if (!orgSecret)
-    throw new DisputeError(503, "payment proofs are not configured on this server (RECLAIM_ORG_SECRET)");
+  if (!orgSecret) {
+    // The setting's name is for whoever runs the server, not the merchant
+    // reading the message.
+    console.error("[disputes] RECLAIM_ORG_SECRET is not set; bank proofs are off");
+    throw new DisputeError(503, "Bank proofs aren't switched on yet. The resolvers will decide without one.");
+  }
   return ReclaimVerification.create({ orgSecret });
 }
 
@@ -625,20 +630,63 @@ export async function cosign(input: { orderId: string; proposalId: string; witne
   if (by.length === 0) throw new DisputeError(403, "that is not a valid signature from one of this ruling's resolvers");
 
   await append(order.orderId, { kind: "cosign", at: Date.now(), proposalId: proposal.id, by: by[0], witness: input.witness });
-  const witnesses = [
+  await submitIfSigned(order.orderId, proposal);
+  return summarise(order, await readEvents(order.orderId));
+}
+
+/**
+ * Submit a ruling every required resolver has signed.
+ *
+ * The signatures are recorded before this runs, so a submit that fails —
+ * the node refusing it, a provider outage, a dropped connection — used to
+ * leave a ruling with nobody missing and no way forward: "Waiting on:
+ * nobody", and no button. A failure is now recorded with the node's reason,
+ * and `resubmit` tries again.
+ */
+async function submitIfSigned(
+  orderId: string,
+  proposal: Extract<DisputeEvent, { kind: "proposal" }>,
+): Promise<void> {
+  const witnesses = witnessesFor(await readEvents(orderId), proposal);
+  if (missingSigners(proposal.txCbor, witnesses).length > 0) return;
+  const client = await readOnly();
+  const provider = client.cfg.lucid.config().provider;
+  if (!provider) throw new DisputeError(503, "no chain provider configured");
+  try {
+    const txHash = await provider.submitTx(withWitnesses(proposal.txCbor, witnesses));
+    await append(orderId, { kind: "submitted", at: Date.now(), proposalId: proposal.id, txHash });
+  } catch (e) {
+    const error = String(e instanceof Error ? e.message : e).slice(0, 600);
+    await append(orderId, { kind: "submit-failed", at: Date.now(), proposalId: proposal.id, error });
+  }
+}
+
+/**
+ * Try a fully signed ruling again. Anyone may ask: the transaction already
+ * carries every signature it needs, so submitting it grants nothing.
+ */
+export async function resubmit(input: { orderId: string; proposalId: string }) {
+  const order = await findOrder(input.orderId);
+  requireDisputed(order);
+  const events = await readEvents(order.orderId);
+  const proposal = latestProposal(events);
+  if (!proposal || proposal.id !== input.proposalId)
+    throw new DisputeError(409, "that proposal has been replaced; review the current one");
+  if (events.some((e) => e.kind === "submitted" && e.proposalId === proposal.id))
+    return summarise(order, events);
+  if (missingSigners(proposal.txCbor, witnessesFor(events, proposal)).length > 0)
+    throw new DisputeError(409, "this ruling still needs signatures");
+  await submitIfSigned(order.orderId, proposal);
+  return summarise(order, await readEvents(order.orderId));
+}
+
+function witnessesFor(events: DisputeEvent[], proposal: Extract<DisputeEvent, { kind: "proposal" }>): string[] {
+  return [
     proposal.witness,
-    ...(await readEvents(order.orderId))
+    ...events
       .filter((e): e is Extract<DisputeEvent, { kind: "cosign" }> => e.kind === "cosign" && e.proposalId === proposal.id)
       .map((e) => e.witness),
   ];
-  if (missingSigners(proposal.txCbor, witnesses).length === 0) {
-    const client = await readOnly();
-    const provider = client.cfg.lucid.config().provider;
-    if (!provider) throw new DisputeError(503, "no chain provider configured");
-    const txHash = await provider.submitTx(withWitnesses(proposal.txCbor, witnesses));
-    await append(order.orderId, { kind: "submitted", at: Date.now(), proposalId: proposal.id, txHash });
-  }
-  return summarise(order, await readEvents(order.orderId));
 }
 
 /* ------------------------------------------------------------------ */
@@ -666,15 +714,13 @@ export function summarise(order: ChainOrder, events: DisputeEvent[]) {
           e.kind === "submitted" && e.proposalId === proposal.id,
       )
     : undefined;
-  const witnesses = proposal
-    ? [
-        proposal.witness,
-        ...events
-          .filter((e): e is Extract<DisputeEvent, { kind: "cosign" }> => e.kind === "cosign" && e.proposalId === proposal.id)
-          .map((e) => e.witness),
-      ]
-    : [];
+  const witnesses = proposal ? witnessesFor(events, proposal) : [];
   const missing = proposal ? missingSigners(proposal.txCbor, witnesses) : [];
+  const failed = proposal
+    ? events
+        .filter((e): e is Extract<DisputeEvent, { kind: "submit-failed" }> => e.kind === "submit-failed" && e.proposalId === proposal.id)
+        .at(-1)
+    : undefined;
 
   return {
     orderId: order.orderId,
@@ -705,6 +751,7 @@ export function summarise(order: ChainOrder, events: DisputeEvent[]) {
           evidenceLine: proposal.evidenceLine,
           missing,
           submittedTxHash: submitted?.txHash ?? null,
+          submitError: !submitted && failed ? { error: failed.error, at: failed.at } : null,
         }
       : null,
   };
