@@ -246,11 +246,16 @@ function MerchantInner() {
       } else {
         emptyStreak.current = 0;
       }
+      // The order's UTxO (txHash) moves with every transaction on it. The
+      // buyer sending the shop's QR leaves the status at Accepted, and
+      // without it this kept the old order, so the desk read "Waiting for
+      // the shop's QR" until something else on the board changed.
       if (
         prev.length === next.length &&
         prev.every(
           (p, i) =>
             p.orderId === next[i].orderId &&
+            p.txHash === next[i].txHash &&
             p.status === next[i].status &&
             p.merchantPaid === next[i].merchantPaid,
         )
