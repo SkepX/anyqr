@@ -8,10 +8,11 @@ import { useWalletConnect } from "../lib/wallet";
 /**
  * A buyer anchoring their own identity.
  *
- * Offered rather than required. A buyer's record is deliberately thin —
- * they are risking their own money and have far less to prove than a
- * merchant — and anchoring costs a transaction fee, so it is their choice
- * whether an account has a history before it has a reputation.
+ * Required before a wallet's first payment, and asked for on the pay
+ * screen (lib/buyer-identity). This card lets a buyer do it ahead of time;
+ * "Not now" only puts it off to the pay screen. It used to be optional,
+ * and an optional step most people pass over made few identity uses for
+ * the adoption target.
  *
  * The identifier comes from their own wallet, so it is theirs: reconnecting
  * the same wallet anywhere recovers the same identity, and nobody,
@@ -130,12 +131,12 @@ export function IdentityCard() {
 
   return (
     <div className="card mb-6">
-      <div className="eyebrow mb-2">Optional</div>
-      <div className="text-sm font-medium mb-1">Anchor your identity</div>
+      <div className="eyebrow mb-2">One-time setup</div>
+      <div className="text-sm font-medium mb-1">Set up your payment identity</div>
       <div className="text-sm text-[color:var(--text-muted)] mb-3 max-w-prose">
-        Gives this wallet a history that merchants can see, signed by an
-        identifier only you control. Costs one transaction fee. You can pay
-        without it.
+        Needed once before your first payment. Gives this wallet a history
+        that merchants can see, signed by an identifier only you control.
+        Costs one network fee. Do it now, or the pay screen asks for it.
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -150,7 +151,7 @@ export function IdentityCard() {
           disabled={busy}
           className="btn btn-primary text-sm px-4 py-2 disabled:opacity-50"
         >
-          {busy ? "Anchoring…" : "Anchor"}
+          {busy ? "Setting up…" : "Set up"}
         </button>
         <button
           type="button"
