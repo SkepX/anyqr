@@ -1,0 +1,53 @@
+import { NextResponse } from "next/server";
+import { blockfrostBase } from "../../../lib/server";
+import { allow, clientIp } from "../../../lib/rate-limit";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+/**
+ * The browser's chain API, through this server.
+ *
+ * The browser builds transactions with Lucid and reads balances, which
+ * needs a Blockfrost-compatible API. Giving it its own key put that key in
+ * the page for anyone to take and spend the quota with. It calls here
+ * instead, and the server adds its own key.
+ *
+ * Only what the app uses is let through: reads under these roots, and the
+ * two POSTs Lucid makes, script evaluation and submission. Bounded per
+ * caller here and by the /api firewall rule.
+ */
+const READ_ROOTS = new Set(["epochs", "blocks", "addresses", "txs", "scripts", "datums", "assets", "network", "genesis", "accounts"]);
+const POSTS = [/^utils\/txs\/evaluate(\/utxos)?$/, /^tx\/submit$/];
+
+async function forward(req: Request, path: string[]) {
+  const joined = path.join("/");
+  const isPost = req.method === "POST";
+  const allowed = isPost ? POSTS.some((re) => re.test(joined)) : READ_ROOTS.has(path[0] ?? "");
+  if (!allowed || joined.includes("..")) return NextResponse.json({ error: "not a chain call this app makes" }, { status: 404 });
+  if (!allow(`chain:${clientIp(req)}`, 240, 60_000))
+    return NextResponse.json({ error: "too many requests" }, { status: 429, headers: { "retry-after": "60" } });
+
+  const url = `${blockfrostBase()}/${joined}${new URL(req.url).search}`;
+  const headers: Record<string, string> = { project_id: process.env.BLOCKFROST_PROJECT_ID ?? "" };
+  const type = req.headers.get("content-type");
+  if (type) headers["content-type"] = type;
+  const upstream = await fetch(url, {
+    method: req.method,
+    headers,
+    body: isPost ? await req.arrayBuffer() : undefined,
+    cache: "no-store",
+  });
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
+  });
+}
+
+type Ctx = { params: Promise<{ path: string[] }> };
+export async function GET(req: Request, ctx: Ctx) {
+  return forward(req, (await ctx.params).path);
+}
+export async function POST(req: Request, ctx: Ctx) {
+  return forward(req, (await ctx.params).path);
+}

@@ -97,13 +97,24 @@ export interface QrpayBrowserConfig {
  * host. Throws if config has not loaded, which is a programming error at
  * those call sites, not a runtime condition to paper over.
  */
+/**
+ * The browser's chain API from NEXT_PUBLIC_BLOCKFROST_URL. A path such as
+ * "/api/chain" is this server's proxy, which adds the key itself, so the
+ * page carries none.
+ */
+function customChainUrl(): string | null {
+  const custom = process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim().replace(/\/$/, "");
+  if (!custom) return null;
+  return custom.startsWith("/") ? `${window.location.origin}${custom}` : custom;
+}
+
 export function bfBase(): string {
   if (!_network) throw new Error("config not loaded — call fetchConfig() first");
   // A Blockfrost-compatible API elsewhere, such as Demeter's: Blockfrost
   // closes Preprod on 30 Dec 2026 and Mainnet on 31 Jan 2027. A URL that
   // carries its own key works with the project_id header ignored.
-  const custom = process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim();
-  if (custom) return custom.replace(/\/$/, "");
+  const custom = customChainUrl();
+  if (custom) return custom;
   // Imported lazily elsewhere; inlined here to keep this function sync.
   const host =
     _network === "Mainnet"
@@ -154,11 +165,12 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
     );
   const { Lucid, Blockfrost } = await import("@lucid-evolution/lucid");
   const { createClient } = await import("@qrpay/sdk");
-  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-  if (!key) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
+  // Through the server's proxy the page needs no key of its own.
+  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
+  if (!key && !customChainUrl()) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
   const { blockfrostUrl } = await import("@qrpay/sdk");
   const lucid = await Lucid(
-    new Blockfrost(process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim() || blockfrostUrl(cfg.network), key),
+    new Blockfrost(customChainUrl() ?? blockfrostUrl(cfg.network), key),
     cfg.network,
   );
   // The demo wallet carries its seed on the api object. Handing it to
