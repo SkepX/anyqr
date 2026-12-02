@@ -52,12 +52,20 @@ const headers = () => ({
 });
 
 export async function bf<T>(path: string): Promise<T | null> {
-  const r = await fetch(`${blockfrostBase()}${path}`, {
-    headers: headers(),
-    cache: "no-store",
-  });
-  if (!r.ok) return null;
-  return (await r.json()) as T;
+  // A 429 or a gateway error is the provider asking for patience, not an
+  // answer: a cold /stats scan on Demeter's preprod port hit its quota and
+  // every read after it failed for a while. Wait briefly and ask again; a
+  // 404 and other answers come back at once.
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(`${blockfrostBase()}${path}`, {
+      headers: headers(),
+      cache: "no-store",
+    });
+    if (r.ok) return (await r.json()) as T;
+    if (attempt >= 3 || ![429, 500, 502, 503, 504].includes(r.status)) return null;
+    const after = Number(r.headers.get("retry-after"));
+    await new Promise((ok) => setTimeout(ok, after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt));
+  }
 }
 
 /**
