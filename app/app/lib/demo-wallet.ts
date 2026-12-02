@@ -88,8 +88,12 @@ export async function installDemoWallets(): Promise<void> {
     return { ...lucid, blockfrostUrl: sdk.blockfrostUrl };
   })();
 
-  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-  if (!key) {
+  // Through the server's chain proxy (a path in NEXT_PUBLIC_BLOCKFROST_URL)
+  // the page carries no key; otherwise it needs its own.
+  const custom = process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim().replace(/\/$/, "");
+  const chainUrl = custom ? (custom.startsWith("/") ? `${window.location.origin}${custom}` : custom) : null;
+  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
+  if (!key && !chainUrl) {
     console.error("[demo wallet] NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
     return;
   }
@@ -100,7 +104,7 @@ export async function installDemoWallets(): Promise<void> {
   for (const entry of entries) {
     const api = async () => {
       const lucid = await Lucid(
-        new Blockfrost(process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim() || blockfrostUrl(network), key),
+        new Blockfrost(chainUrl ?? blockfrostUrl(network), key),
         network,
       );
       lucid.selectWallet.fromSeed(entry.seed);
