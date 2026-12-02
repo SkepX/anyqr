@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./network.js";
+export * from "./provider.js";
 export * from "./tag.js";
 export * from "./resolution.js";
 export * from "./settlement.js";

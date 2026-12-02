@@ -163,14 +163,15 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
     throw new Error(
       `Your wallet is on ${walletNet === 1 ? "mainnet" : "a testnet"}, but anyqr runs on ${cfg.network}. Switch networks in your wallet and reconnect.`,
     );
-  const { Lucid, Blockfrost } = await import("@lucid-evolution/lucid");
+  const { Lucid } = await import("@lucid-evolution/lucid");
   const { createClient } = await import("@qrpay/sdk");
   // Through the server's proxy the page needs no key of its own.
   const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
   if (!key && !customChainUrl()) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
-  const { blockfrostUrl } = await import("@qrpay/sdk");
+  const { blockfrostUrl, chainProvider } = await import("@qrpay/sdk");
   const lucid = await Lucid(
-    new Blockfrost(customChainUrl() ?? blockfrostUrl(cfg.network), key),
+    // Demeter through the proxy, Koios whenever it fails.
+    chainProvider(cfg.network, customChainUrl() ?? blockfrostUrl(cfg.network), key),
     cfg.network,
   );
   // The demo wallet carries its seed on the api object. Handing it to

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { Blockfrost, Koios, Lucid } from "@lucid-evolution/lucid";
-import { blockfrostUrl, explorerTxUrl, koiosUrl, parseNetwork } from "@qrpay/sdk";
+import { Koios, Lucid } from "@lucid-evolution/lucid";
+import { blockfrostUrl, chainProvider, explorerTxUrl, koiosUrl, parseNetwork } from "@qrpay/sdk";
 
 /** The chain these scripts act on. Never defaulted — see parseNetwork. */
 export const network = () => parseNetwork(process.env.CARDANO_NETWORK);
@@ -50,7 +50,7 @@ export async function mkLucid() {
   }
 
   try {
-    return await Lucid(new Blockfrost(bfApi(), key), net);
+    return await Lucid(chainProvider(net, bfApi(), key), net);
   } catch (e) {
     // Any construction failure here means we could not read protocol
     // parameters, which is what a spent quota looks like. Falling back is

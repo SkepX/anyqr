@@ -2,7 +2,6 @@ import "server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  Blockfrost,
   Lucid,
   validatorToAddress,
   validatorToScriptHash,
@@ -11,6 +10,7 @@ import {
 import {
   assertEscrowHash,
   blockfrostUrl,
+  chainProvider,
   createClient,
   keyHashOfAddress,
   resolversFromEnv,
@@ -106,7 +106,7 @@ export function blockfrostBase(): string {
 async function mkLucid(): Promise<LucidEvolution> {
   const net = network();
   return await Lucid(
-    new Blockfrost(blockfrostBase(), assertEnv("BLOCKFROST_PROJECT_ID")),
+    chainProvider(net, blockfrostBase(), assertEnv("BLOCKFROST_PROJECT_ID")),
     net,
   );
 }
