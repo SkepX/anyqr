@@ -68,6 +68,8 @@ type Status =
   | "completed"
   | "expired"
   | "reclaimed"
+  | "disputed"
+  | "resolved"
   | "error";
 
 function PayInner() {
@@ -94,6 +96,16 @@ function PayInner() {
    * without it rather than published with a number nobody measured.
    */
   const acceptedAtRef = useRef<number | null>(null);
+  /** The accept transaction, so a page that missed the accept can still date it. */
+  const acceptTxRef = useRef<string | null>(null);
+  /** When a frozen order's 48 hours run out, from the datum. */
+  const [disputeDeadline, setDisputeDeadline] = useState<number | null>(null);
+  /**
+   * When this page sent the shop's address. The chain shows it a block
+   * later, and until then the poll read "not sent" and brought the Send
+   * button back, inviting a second, conflicting transaction.
+   */
+  const addressSentAtRef = useRef<number | null>(null);
   const [placeTx, setPlaceTx] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [seenOnChain, setSeenOnChain] = useState(false);
@@ -120,6 +132,7 @@ function PayInner() {
     "placed",
     "accepted",
     "merchant_paid",
+    "disputed",
   ]);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -324,7 +337,9 @@ function PayInner() {
     ? null
     : quotedByMerchant
       ? `Best merchant quote: ${((quote!.spreadBps) / 100).toFixed(2)}% over the market rate.`
-      : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`;
+      : quote
+        ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — more than any quoting merchant takes (up to ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
+        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`;
 
   const pay = async () => {
     if (fiatAmt <= 0) {
@@ -436,6 +451,7 @@ function PayInner() {
           status: string;
           merchantPaid?: number | null;
           disputeDeadline?: number;
+          resolveDeadline?: number;
           acceptTxHash?: string | null;
           buyerConfirmedTxHash?: string | null;
           /** The merchant's ECIES key, published when they accepted. */
@@ -499,7 +515,7 @@ function PayInner() {
             (o) => o.orderId === orderId && (o.status === "Settled" || o.completeTxHash),
           );
           if (settled) {
-            setStatus("completed");
+            setStatus(status === "disputed" ? "resolved" : "completed");
             clearInterval(iv);
           }
         } catch {}
@@ -507,6 +523,15 @@ function PayInner() {
       }
       missCount = 0;
       if (!seenOnChain) setSeenOnChain(true);
+      if (me.acceptTxHash) acceptTxRef.current = me.acceptTxHash;
+      // Frozen: nothing below applies until the resolvers rule. This page
+      // used to have no such state, so after "I never got the money" it
+      // went on asking "Did it land?" with "Yes, received" still live.
+      if (me.status === "Disputed") {
+        setDisputeDeadline(me.resolveDeadline || null);
+        if (status !== "disputed") setStatus("disputed");
+        return;
+      }
       // Stage transitions fire on the registry's instant signals (tx
       // hashes recorded at submit time) as well as on-chain status —
       // waiting a full block per stage made each step feel stuck for
@@ -520,7 +545,11 @@ function PayInner() {
       // address is pushed on chain encrypted to it. Track both so the UI
       // can ask for the push exactly once.
       setMerchantPubkey(me.merchantPubkey || null);
-      setAddressPushed(!!me.encryptedPaymentAddr);
+      // Sent from here and not on chain yet still counts as sent, for a
+      // few minutes: long enough for a block, short enough that a
+      // transaction the chain dropped brings the button back.
+      const sentAt = addressSentAtRef.current;
+      setAddressPushed(!!me.encryptedPaymentAddr || (sentAt !== null && Date.now() - sentAt < 3 * 60_000));
       if (accepted && me.merchantPaid && status === "accepted") {
         setStatus("merchant_paid");
       }
@@ -696,6 +725,7 @@ function PayInner() {
         }
       });
       console.log("[setAddr] tx", txHash);
+      addressSentAtRef.current = Date.now();
       setAddressPushed(true);
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
@@ -754,6 +784,7 @@ function PayInner() {
         );
       }
       setReclaimNote(ESCAPE_DONE[kind]);
+      if (kind === "dispute" && targetOrderId === orderId) setStatus("disputed");
     } catch (e) {
       const msg = String(e instanceof Error ? e.message : e);
       // Already spent — settled, reclaimed earlier, or taken at the wire.
@@ -907,12 +938,18 @@ function PayInner() {
           const { stampReputation } = await import("../lib/reputation-publish");
           const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
           const addr = conn?.address;
-          const acceptedAt = acceptedAtRef.current;
+          // Watched live, or else the accept transaction's block time: a
+          // phone that reloaded the tab mid-trade used to publish no stamp.
+          let acceptedAt = acceptedAtRef.current;
+          if (acceptedAt === null && acceptTxRef.current) {
+            const r = await fetch(`/api/tx/time?hash=${acceptTxRef.current}`);
+            if (r.ok) acceptedAt = ((await r.json()) as { blockTime: number }).blockTime;
+          }
           // No measured accept time, no attestation. settleMs feeds the
           // reputation score, and a fabricated zero would quietly make
           // every unobserved trade look instant.
           if (acceptedAt === null) {
-            console.warn("[confirm] no observed accept time — reputation not stamped");
+            console.warn("[confirm] no accept time — reputation not stamped");
             return;
           }
           const merchantAddress = await resolveMerchantAddress(orderId);
@@ -1130,8 +1167,19 @@ function PayInner() {
             onConfirmReceived={confirmReceived}
             onDispute={() => orderId && escape(orderId, "dispute")}
             disputing={escaping === "dispute"}
-            needsAddress={!addressPushed && !!merchantPubkey}
+            needsAddress={!addressPushed}
+            merchantKeyReady={!!merchantPubkey}
             pushingAddress={pushingAddress}
+            disputePanel={
+              status === "disputed" && orderId ? (
+                <DisputeStatus
+                  o={{ orderId, resolveDeadline: disputeDeadline }}
+                  address={conn?.address ?? null}
+                  getApi={getApi}
+                  onSettled={() => setStatus("resolved")}
+                />
+              ) : null
+            }
             onSendAddress={sendAddress}
             onDone={() => router.push(`/home?ccy=${ccyCode}`)}
           />
@@ -1269,7 +1317,11 @@ function PayStatus(props: {
   onDone: () => void;
   /** Whether the shop's address still needs pushing on chain. */
   needsAddress: boolean;
+  /** Whether the merchant's encryption key has arrived to send it to. */
+  merchantKeyReady: boolean;
   pushingAddress: boolean;
+  /** The resolvers' progress, while the order is frozen. */
+  disputePanel: React.ReactNode;
   onSendAddress: () => void;
   disputing: boolean;
 }) {
@@ -1288,10 +1340,15 @@ function PayStatus(props: {
     onDispute,
     onDone,
     needsAddress,
+    merchantKeyReady,
     pushingAddress,
     onSendAddress,
     disputing,
+    disputePanel,
   } = props;
+  // Freezing is not undone by anyone but the resolvers, so it takes a
+  // second tap, as the merchant's "Something's wrong" does.
+  const [confirmFreeze, setConfirmFreeze] = useState(false);
 
   const meta: {
     icon: React.ReactNode;
@@ -1319,7 +1376,7 @@ function PayStatus(props: {
         return {
           icon: <Bell />,
           title: `Did ${ccySymbol}${fiatAmt.toFixed(2)} land?`,
-          sub: `Merchant says they sent it to ${payeeAddr}. Check your PhonePe.`,
+          sub: `Merchant says they sent it to ${payeeAddr}. Ask the shop whether it arrived.`,
         };
       case "confirming":
         return { icon: <Spinner />, title: "Recording confirmation", sub: "" };
@@ -1339,6 +1396,18 @@ function PayStatus(props: {
         };
       case "reclaimed":
         return { icon: <Check />, title: `${coinSym} reclaimed`, sub: "Funds are back in your wallet." };
+      case "disputed":
+        return {
+          icon: <Hourglass />,
+          title: "Disputed — the escrow is frozen",
+          sub: "Neither you nor the merchant can move it now. The resolvers decide who gets it.",
+        };
+      case "resolved":
+        return {
+          icon: <Check />,
+          title: "Dispute settled",
+          sub: `The escrow has paid out. Your ${coinSym} balance shows the result.`,
+        };
       case "error":
         return { icon: <Warn />, title: "Something went wrong", sub: error ?? "" };
       default:
@@ -1396,10 +1465,10 @@ function PayStatus(props: {
           <button
             type="button"
             onClick={onSendAddress}
-            disabled={pushingAddress}
+            disabled={pushingAddress || !merchantKeyReady}
             className="btn btn-primary py-3 text-sm w-full disabled:opacity-50"
           >
-            {pushingAddress ? "Sending…" : "Send it securely"}
+            {pushingAddress ? "Sending…" : merchantKeyReady ? "Send it securely" : "Getting the merchant’s key…"}
           </button>
         </div>
       )}
@@ -1420,22 +1489,32 @@ function PayStatus(props: {
               console.log("[button] Yes received clicked");
               onConfirmReceived();
             }}
-            className="btn btn-primary py-4 text-base"
+            disabled={disputing}
+            className="btn btn-primary py-4 text-base disabled:opacity-50"
           >
             Yes, received
           </button>
           <button
             type="button"
-            onClick={onDispute}
+            onClick={() => {
+              if (!confirmFreeze) return setConfirmFreeze(true);
+              onDispute();
+            }}
             disabled={disputing}
             className="btn btn-ghost py-4 text-base text-sm disabled:opacity-50"
           >
-            {disputing ? "Freezing the escrow…" : "No — I never got the money"}
+            {disputing
+              ? "Freezing the escrow…"
+              : confirmFreeze
+                ? "Tap again to freeze the escrow for the resolvers"
+                : "No — I never got the money"}
           </button>
         </div>
       )}
 
-      {(status === "completed" || status === "reclaimed") && (
+      {status === "disputed" && disputePanel && <div className="mb-6 text-sm">{disputePanel}</div>}
+
+      {(status === "completed" || status === "reclaimed" || status === "resolved") && (
         <button onClick={onDone} className="btn btn-primary w-full py-4 mb-6">
           Back home
         </button>
