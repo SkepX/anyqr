@@ -1,89 +1,204 @@
 import { NextResponse } from "next/server";
+import { routeOrders } from "@qrpay/sdk";
 import { registry } from "../../../lib/registry";
-import { readOnly, toWireOrder } from "../../../lib/server";
+import { readOrderBook } from "../../../lib/orderbook";
+import { scoreFor } from "../../../lib/score";
+import { markWatching, otherWatchers } from "../../../lib/presence";
+import { claimedByOthers } from "../../../lib/order-lock";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 /**
- * List escrow UTXOs merged with off-chain metadata from the registry.
+ * The public order book — what merchants poll to find work.
  *
- * NOTE: On Vercel, each lambda instance holds its own copy of the file-
- * based registry. If order A was placed on lambda-1 but this request lands
- * on lambda-2, meta will be missing there. Previously we filtered those
- * out, which caused the merchant page to see the order appear and
- * disappear across polls. We now always return on-chain UTXOs — meta
- * fields will be null when unavailable, and the client caches the last
- * seen meta per orderId to smooth over cross-lambda variance.
+ * Read from the chain: the escrow's own UTxO set plus the tagged
+ * transaction history. It used to be assembled from a blob store, which
+ * meant an order's state was whatever a sequence of lambda writes had left
+ * behind, and a clobbered write could lose a live order.
+ *
+ * NO PAYMENT ADDRESS. This endpoint is polled by every merchant, so
+ * including the shop's address handed all of them something that identifies
+ * the shop and, on UPI or Pix, is enough to send money to it. The merchant
+ * who takes the order reads it from the datum, ECIES-encrypted to the key
+ * they published on Accept.
+ *
+ * The only off-chain field served is `merchantPaid`: a merchant saying they
+ * have sent the cash before any transaction exists. It moves the buyer's
+ * screen along a few seconds early and is not a source of truth.
+ *
+ * ROUTED BY REPUTATION, when the caller says who they are (`?pkh=`). A
+ * merchant is not offered an order above the ceiling their history has
+ * earned, and merchants with more reputation see a new order first. Both
+ * rules are a courtesy of this endpoint and not a secret: the escrow's
+ * UTxO set is public, and anyone reading the chain directly sees every
+ * order, which is what makes the escrow auditable in the first place. The
+ * rule that actually binds is in the validator.
+ *
+ * `pkh` IS OPTIONAL AND HAS TO STAY OPTIONAL. Without it the whole board
+ * is served, and two callers depend on that: the buyer's own order
+ * tracking on /pay, which must never be filtered by some merchant's
+ * reputation, and /admin, where an arbitrator has to see every disputed
+ * order regardless of whose ceiling it falls under. Making it required
+ * would break both quietly — they would simply stop finding orders. A
+ * merchant who omits it is not cheating anyone either; they are declining
+ * the help, and the chain constrains them the same way regardless.
  */
-export async function GET() {
-  const client = await readOnly();
-  const r = await client.listOrders();
-  if (r.isErr())
-    return NextResponse.json({ error: r.error }, { status: 500 });
-  const now = Date.now();
-  const allMeta = await registry.all();
-  const metaById = new Map(allMeta.map((m) => [m.orderId, m]));
-  const orders = r.value
-    .map((o) => {
-      const wire = toWireOrder(o);
-      if (wire.status === "Placed" && wire.acceptDeadline < now) return null;
-      const meta = metaById.get(wire.orderId);
-      // Any on-chain UTXO without a Blob meta entry is a pre-Blob
-      // leftover — buyers now register into Blob before placeOrder,
-      // and Blockfrost's ~10s indexing lag guarantees meta lands
-      // before the merchant ever sees the UTXO. Without meta the
-      // merchant has no paymentAddress and can't act, so skip it.
-      if (!meta) return null;
-      return {
-        ...wire,
-        paymentAddress: meta?.paymentAddress ?? null,
-        payeeName: meta?.payeeName ?? null,
-        buyerConfirmed: meta?.buyerConfirmed ?? null,
-        merchantPaid: meta?.merchantPaid ?? null,
-        placeTxHash: meta?.placeTxHash ?? null,
-        acceptTxHash: meta?.acceptTxHash ?? null,
-        buyerConfirmedTxHash: meta?.buyerConfirmedTxHash ?? null,
-        completeTxHash: meta?.completeTxHash ?? null,
-      };
-    })
-    .filter((o) => o !== null);
+/**
+ * The board is cached, because every merchant polls it every few seconds
+ * and reading it means scanning the chain. Without this, twenty-five
+ * desks are twenty-five full scans in flight at once, and none of them
+ * returns in time to be useful.
+ *
+ * Six seconds is shorter than the poll interval, so a merchant still sees
+ * a new order within one tick of it being indexed, and concurrent misses
+ * collapse into a single scan rather than racing.
+ */
+const BOARD_TTL_MS = 6_000;
+let boardCache: { at: number; orders: Awaited<ReturnType<typeof readOrderBook>> } | null =
+  null;
+let boardInflight: Promise<Awaited<ReturnType<typeof readOrderBook>>> | null = null;
 
-  // Fast path: a just-placed order takes a block (~20-60s) to reach
-  // Blockfrost's index, but the registry knows it the moment the buyer
-  // places. Surface those as `pending` rows so the merchant sees them
-  // within one poll; accepting waits client-side for indexing.
-  const ACCEPT_WINDOW_MS = 10 * 60_000;
-  const seen = new Set(orders.map((o) => o.orderId));
-  for (const m of allMeta) {
-    if (seen.has(m.orderId)) continue;
-    if (!m.placeTxHash) continue; // never made it on-chain
-    if (m.acceptTxHash || m.completeTxHash) continue; // already progressed
-    if (now - m.placedAt > ACCEPT_WINDOW_MS) continue; // expired
-    orders.push({
-      orderId: m.orderId,
-      txHash: m.placeTxHash,
-      outputIndex: 0,
-      user: m.userPkh ?? "",
-      merchant: null,
-      merchantPubkey: "",
-      usdcAmount: m.usdcAmount,
-      fiatCurrency: m.fiatCurrency,
-      fiatAmount: String(Math.round(m.fiatAmount * 100)),
-      encryptedPaymentAddr: "",
-      status: "Placed",
-      pending: true,
-      acceptDeadline: m.placedAt + ACCEPT_WINDOW_MS,
-      completeDeadline: m.placedAt + 40 * 60_000,
-      disputeDeadline: 0,
-      paymentAddress: m.paymentAddress,
-      payeeName: m.payeeName ?? null,
-      buyerConfirmed: m.buyerConfirmed ?? null,
-      merchantPaid: m.merchantPaid ?? null,
-      placeTxHash: m.placeTxHash,
-      acceptTxHash: null,
-      buyerConfirmedTxHash: null,
-      completeTxHash: null,
-    });
+/**
+ * How long a board may be served after a scan failure.
+ *
+ * Reading the chain goes through Blockfrost, and under the parallel scan
+ * it fails now and then — measured at roughly one attempt in three while
+ * a test run was hammering it. A merchant polls every few seconds, so
+ * surfacing that failure meant their board blinked empty and back, which
+ * reads as orders appearing and vanishing rather than as a network hiccup.
+ *
+ * Two minutes is long enough to ride out a run of failures and short
+ * enough that a desk is not acting on a board from another era. Past it,
+ * the error is surfaced, because a silently frozen board is worse than a
+ * visible failure.
+ */
+const BOARD_STALE_LIMIT_MS = 120_000;
+
+async function cachedBoard(): Promise<{
+  orders: Awaited<ReturnType<typeof readOrderBook>>;
+  staleMs: number;
+}> {
+  if (boardCache && Date.now() - boardCache.at < BOARD_TTL_MS)
+    return { orders: boardCache.orders, staleMs: 0 };
+  try {
+    boardInflight ??= readOrderBook();
+    const orders = await boardInflight;
+    boardCache = { at: Date.now(), orders };
+    return { orders, staleMs: 0 };
+  } catch (e) {
+    // Serve the last good board rather than an empty one. A desk seeing
+    // slightly old work can still act on it; a desk seeing nothing
+    // concludes there is no work.
+    const age = boardCache ? Date.now() - boardCache.at : Infinity;
+    if (boardCache && age < BOARD_STALE_LIMIT_MS)
+      return { orders: boardCache.orders, staleMs: age };
+    throw e;
+  } finally {
+    boardInflight = null;
   }
-  return NextResponse.json({ orders });
+}
+
+export async function GET(req: Request) {
+  try {
+    const { orders, staleMs } = await cachedBoard();
+    const now = Date.now();
+
+    // The board is what a merchant can still act on.
+    //
+    // Settled orders are excluded: they hold no UTxO, so nothing can be
+    // built against them. Before this filter the board served every
+    // completed trade as available work, because "not an expired Placed"
+    // was true of all of them.
+    //
+    // An unaccepted order past its accept window is excluded for the
+    // related reason: a transaction built against it would expire before
+    // it could land.
+    const open = orders.filter(
+      (o) => !o.settled && !(o.status === "Placed" && o.acceptDeadline < now),
+    );
+
+    // Routed, when we know who is asking.
+    const pkh = new URL(req.url).searchParams.get("pkh");
+    let board = open;
+    let routed = false;
+    let contention = 0;
+    if (pkh && /^[0-9a-f]{56}$/.test(pkh)) {
+      try {
+        markWatching(pkh);
+        // The head start only earns its cost when desks are competing. On
+        // an empty board it delays the buyer and buys nothing, so it is
+        // switched off rather than served to an empty room.
+        const rivals = otherWatchers(pkh);
+        const { score } = await scoreFor(pkh);
+        // Only orders still looking for a merchant are routed. An order
+        // already accepted belongs to whoever took it, and hiding it from
+        // them because of their tier would strand their own work.
+        // An order another desk is mid-claim on is about to be theirs.
+        // Offering it here only sets this desk up to lose a race and see
+        // a rejected transaction for its trouble.
+        const beingClaimed = claimedByOthers(pkh);
+        const unclaimed = open.filter(
+          (o) => o.status === "Placed" && !beingClaimed.has(o.orderId),
+        );
+        const routable = unclaimed.map((o) => ({
+          usdcAmount: BigInt(o.usdcAmount),
+          // `placedAt` is the place transaction's block time, so it is
+          // null until that transaction is indexed — which means the
+          // order is BRAND NEW, not old. Defaulting to 0 would read as
+          // ancient and hand the lowest tier immediate access to the
+          // freshest orders, exactly inverting the rule.
+          placedAt: o.placedAt ?? now,
+          order: o,
+        }));
+        board = routeOrders(routable, score, {
+          now,
+          ...(rivals === 0 ? { headStartMs: 0 } : {}),
+        })
+          .map((r) => r.order)
+          .concat(open.filter((o) => o.status !== "Placed"));
+        contention = rivals;
+        routed = true;
+      } catch {
+        // A reputation scan that fails must not take the board down with
+        // it. Serving everything is the safe direction to fail: a
+        // merchant sees work they might not be first in line for, rather
+        // than an empty screen.
+        board = open;
+      }
+    }
+
+    // One registry read for the optimistic nudge, not for state.
+    const nudges = new Map(
+      (await registry.all()).map((m) => [m.orderId, m.merchantPaid ?? null]),
+    );
+
+    return NextResponse.json({
+      // Said plainly so the merchant UI can tell "nothing yet" from
+      // "nothing for you yet".
+      routed,
+      // How many other desks were watching when this was answered. Zero
+      // means no stagger was applied, which is worth being able to show.
+      contention,
+      // Non-zero when the chain read failed and this is the last good
+      // board. The desk says so rather than presenting it as current.
+      ...(staleMs > 0 ? { staleMs } : {}),
+      orders: board.map((o) => ({
+        ...o,
+        payeeName: null,
+        merchantPaid: nudges.get(o.orderId) ?? null,
+        // Kept for the fields the UI still reads by their old names.
+        placeTxHash: o.txs.place ?? null,
+        acceptTxHash: o.txs.accept ?? null,
+        buyerConfirmedTxHash: o.txs.confirmRelease ?? null,
+        completeTxHash: o.txs.complete ?? o.txs.confirmRelease ?? null,
+        buyerConfirmed: o.txs.confirmRelease ? 1 : null,
+      })),
+    });
+  } catch (e) {
+    return NextResponse.json(
+      { error: String(e instanceof Error ? e.message : e) },
+      { status: 503 },
+    );
+  }
 }

@@ -4,7 +4,8 @@ import { useState } from "react";
 import { COUNTRIES } from "../lib/countries";
 
 export default function StartPage() {
-  const [picked, setPicked] = useState<string>("INR");
+  const firstLive = COUNTRIES.find((c) => c.live) ?? COUNTRIES[0];
+  const [picked, setPicked] = useState<string>(firstLive.code);
   const country = COUNTRIES.find((c) => c.code === picked)!;
 
   return (

@@ -18,27 +18,44 @@ import { join } from "node:path";
  * Blob store) we fall back to an in-repo JSON file so nothing breaks.
  */
 
+/**
+ * What is left of the off-chain store.
+ *
+ * It used to hold an order's whole history — the shop's address, the
+ * amounts, the merchant's address, every transaction hash — and the app
+ * read it as the source of truth. That made a blob store authoritative over
+ * the chain, so a clobbered write could lose a live order or erase a
+ * merchant's earnings.
+ *
+ * All of that is now derived from the escrow's UTxO set and the CIP-20
+ * tagged transaction history (`lib/orderbook.ts`). Two fields remain, and
+ * neither is a source of truth:
+ *
+ *   `merchantPaid`  a merchant saying "I have sent the cash" BEFORE any
+ *                   transaction exists. There is no on-chain equivalent by
+ *                   definition. It moves the buyer's screen along a few
+ *                   seconds early; if it is lost the flow still completes
+ *                   on chain exactly as it would have.
+ *
+ *   `payeeName`     the shop's name off the scanned QR. Cosmetic, shown
+ *                   only to the buyer who scanned it.
+ *
+ *   `buyerConfirmed` the same kind of optimistic nudge in the other
+ *                   direction, so the merchant's desk reacts at the moment
+ *                   of the buyer's tap rather than a block later.
+ *
+ * The append-only event design below is kept: it is what stopped concurrent
+ * lambda writes erasing each other, and it costs nothing now that there is
+ * less to write.
+ */
 export interface OrderMeta {
   orderId: string;
-  paymentAddress: string;
-  payeeName: string | null;
-  fiatAmount: number;
-  fiatCurrency: string;
-  usdcAmount: string;
-  placedAt: number;
-  userPkh?: string;
-  placeTxHash?: string;
-  acceptTxHash?: string;
-  merchantPkh?: string;
-  /** Merchant's full bech32 address — recorded at accept so the server
-   *  can release escrow to it without the merchant signing. */
-  merchantAddress?: string;
-  /** Set while the server-side release is being attempted (dedup guard). */
-  completingAt?: number;
-  buyerConfirmedTxHash?: string;
-  completeTxHash?: string;
-  buyerConfirmed?: number;
-  merchantPaid?: number;
+  payeeName?: string | null;
+  placedAt?: number;
+  /** Optimistic: the merchant says the fiat is sent. */
+  merchantPaid?: number | null;
+  /** Optimistic: the buyer tapped confirm. */
+  buyerConfirmed?: number | null;
 }
 
 const PREFIX = "qrpay-orders/";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { beginSpend, walletPkh } from "./_common.js";
+import { beginSpend, walletPkh, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 const Params = z.object({ orderId: z.string() });
 export const cancelUnaccepted = (client) => {
@@ -8,10 +8,10 @@ export const cancelUnaccepted = (client) => {
         const userAddr = await client.cfg.lucid.wallet().address();
         return beginSpend(client, order, "CancelUnaccepted")
             .pay.ToAddress(userAddr, {
-            [client.usdcUnit]: order.datum.usdc_amount,
+            [orderUnit(order)]: order.datum.usdc_amount,
         })
             .addSignerKey(user)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: 2000000n });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };

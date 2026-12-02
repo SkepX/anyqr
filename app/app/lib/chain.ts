@@ -1,0 +1,430 @@
+import "server-only";
+import { paymentCredentialOf } from "@lucid-evolution/lucid";
+import {
+  ANYQR_LABEL,
+  CIP170_LABEL,
+  MESSAGE_LABEL,
+  blockfrostUrl,
+  checkAnchorConformance,
+  isAnyqrMessage,
+  orderIdOfMessage,
+  parseIdentityMetadata,
+  parseQuoteMetadata,
+  parseReputationMetadata,
+  stepOfMessage,
+  type FlowStep,
+  type PublishedQuote,
+  type PublishedReputation,
+} from "@qrpay/sdk";
+import { network } from "./server";
+
+/**
+ * Reading the chain.
+ *
+ * Shared by the indexer and the order book, which need the same three
+ * things: what transactions touched the escrow, what each one's metadata
+ * says it was, and who paid for it. Both were going to grow their own copy
+ * of this, and two copies of a paginated Blockfrost walk is two places for
+ * the pagination to be subtly wrong.
+ *
+ * Blockfrost directly rather than through Lucid: this needs metadata, fees,
+ * epochs and input addresses, none of which the wallet-shaped API exposes.
+ */
+
+const PAGE = 100;
+
+export interface TaggedTx {
+  txHash: string;
+  /** Which step of the flow the tag says this is. */
+  step: FlowStep | null;
+  /** The order it belongs to, when it belongs to one. */
+  orderId: string | null;
+  epoch: number;
+  blockTime: number;
+  feeLovelace: string;
+  /** Addresses that funded it — the script input is not one of them. */
+  payers: string[];
+  /** Whether it also carries a CIP-0170 identity envelope. */
+  identity: boolean;
+}
+
+const headers = () => ({
+  project_id: process.env.BLOCKFROST_PROJECT_ID ?? "",
+});
+
+export async function bf<T>(path: string): Promise<T | null> {
+  const r = await fetch(`${blockfrostUrl(network())}${path}`, {
+    headers: headers(),
+    cache: "no-store",
+  });
+  if (!r.ok) return null;
+  return (await r.json()) as T;
+}
+
+/** Transaction hashes at an address, newest first, across pages. */
+export async function addressTxs(
+  address: string,
+  max: number,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (let page = 1; out.length < max; page++) {
+    const rows = await bf<Array<{ tx_hash: string }>>(
+      `/addresses/${address}/transactions?order=desc&count=${PAGE}&page=${page}`,
+    );
+    if (!rows || rows.length === 0) break;
+    out.push(...rows.map((r) => r.tx_hash));
+    if (rows.length < PAGE) break;
+  }
+  return out.slice(0, max);
+}
+
+/** Label-keyed metadata for a transaction. */
+export async function metadataOf(
+  txHash: string,
+): Promise<Record<string, unknown> | null> {
+  const rows = await bf<Array<{ label: string; json_metadata: unknown }>>(
+    `/txs/${txHash}/metadata`,
+  );
+  if (!rows) return null;
+  const out: Record<string, unknown> = {};
+  for (const row of rows) out[String(row.label)] = row.json_metadata;
+  return out;
+}
+
+/**
+ * Which addresses funded a transaction.
+ *
+ * A script input is the escrow being spent, not a payer, so it is filtered
+ * out — otherwise every release would look as though the contract paid for
+ * itself. Reference inputs are not payers either.
+ */
+export async function payersOf(
+  txHash: string,
+  scriptAddress: string,
+): Promise<string[]> {
+  const u = await bf<{
+    inputs: Array<{ address: string; reference?: boolean }>;
+  }>(`/txs/${txHash}/utxos`);
+  if (!u) return [];
+  return [
+    ...new Set(
+      u.inputs
+        .filter((i) => !i.reference && i.address !== scriptAddress)
+        .map((i) => i.address),
+    ),
+  ];
+}
+
+export const pkhOf = (addr: string): string | null => {
+  try {
+    return paymentCredentialOf(addr).hash;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Every anyqr transaction at the escrow address, newest first.
+ *
+ * Untagged transactions are dropped. That is deliberate in both directions:
+ * pre-tag history is not ours to claim, and neither is anyone else's spend
+ * of the same script.
+ */
+/**
+ * How many transactions to inspect at once.
+ *
+ * This loop used to be sequential, which made the order board take 46
+ * SECONDS: up to 300 transactions, four Blockfrost calls each, one after
+ * another. A merchant polling that every few seconds never sees a fresh
+ * board, and twenty-five of them would not get one at all. Twelve is
+ * chosen to be well inside Blockfrost's burst allowance while still
+ * cutting the wall time by an order of magnitude.
+ */
+const SCAN_CONCURRENCY = 12;
+
+/** Map over `items` with a bounded number of in-flight requests. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+export async function taggedTxs(
+  scriptAddress: string,
+  max: number,
+  opts: { withEpoch?: boolean } = {},
+): Promise<TaggedTx[]> {
+  const hashes = await addressTxs(scriptAddress, max);
+
+  const rows = await mapLimit(hashes, SCAN_CONCURRENCY, async (txHash) => {
+    const [detail, meta] = await Promise.all([
+      bf<{ fees: string; block_time: number; block_height: number }>(
+        `/txs/${txHash}`,
+      ),
+      metadataOf(txHash),
+    ]);
+    if (!detail) return null;
+
+    const msg = meta?.[String(MESSAGE_LABEL)];
+    if (!isAnyqrMessage(msg)) return null;
+
+    // The epoch costs an extra round trip per transaction and only the
+    // adoption indexer reports per-epoch totals. The order board does not,
+    // so it does not pay for it.
+    const [block, payers] = await Promise.all([
+      opts.withEpoch
+        ? bf<{ epoch: number }>(`/blocks/${detail.block_height}`)
+        : Promise.resolve(null),
+      payersOf(txHash, scriptAddress),
+    ]);
+
+    return {
+      txHash,
+      step: stepOfMessage(msg),
+      orderId: orderIdOfMessage(msg),
+      epoch: block?.epoch ?? -1,
+      blockTime: detail.block_time,
+      feeLovelace: detail.fees,
+      payers,
+      identity:
+        !!meta?.[String(CIP170_LABEL)] || !!meta?.[String(ANYQR_LABEL)],
+    };
+  });
+
+  const out: TaggedTx[] = [];
+  for (const row of rows) {
+    if (!row) continue;
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Identity anchors, found by metadata label rather than by address.
+ *
+ * These do NOT live at the escrow address. An anchor is a self-payment
+ * carrying metadata, so it sits at the anchorer's own address — which means
+ * walking the escrow address finds none of them, and the identity
+ * integration measured as exactly zero until this existed. Half the
+ * declared adoption target.
+ *
+ * Found instead by asking the chain for transactions carrying our
+ * application label, then kept only if the anchor is conformant. The two
+ * things that filter are worth stating:
+ *
+ *   - the CIP-20 tag, so another project writing at the same (as yet
+ *     unregistered) label is not counted as ours;
+ *   - `checkAnchorConformance`, so an anchor with an offline-detectable
+ *     defect is not counted. That excludes the earlier `X`-prefixed
+ *     anchors, which are readable and are not CIP-0170 attestations.
+ *
+ * `nonConformant` is returned rather than discarded: knowing how many
+ * anchors exist but do not qualify is the difference between a measurement
+ * and a guess.
+ */
+export interface IdentityScan {
+  counted: TaggedTx[];
+  nonConformant: Array<{ txHash: string; problems: string[] }>;
+}
+
+export async function identityTxs(max: number): Promise<IdentityScan> {
+  const rows = await bf<Array<{ tx_hash: string }>>(
+    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
+  );
+  const counted: TaggedTx[] = [];
+  const nonConformant: IdentityScan["nonConformant"] = [];
+  if (!rows) return { counted, nonConformant };
+
+  for (const row of rows.slice(0, max)) {
+    const txHash = row.tx_hash;
+    const [detail, meta] = await Promise.all([
+      bf<{ fees: string; block_time: number; block_height: number }>(
+        `/txs/${txHash}`,
+      ),
+      metadataOf(txHash),
+    ]);
+    if (!detail || !meta) continue;
+
+    const anchored = parseIdentityMetadata(txHash, meta);
+    const problems = checkAnchorConformance(anchored);
+    const tagged = isAnyqrMessage(meta[String(MESSAGE_LABEL)]);
+
+    if (!tagged || problems.length > 0) {
+      nonConformant.push({
+        txHash,
+        problems: tagged ? problems : ["not tagged as an anyqr transaction"],
+      });
+      continue;
+    }
+
+    const block = await bf<{ epoch: number }>(`/blocks/${detail.block_height}`);
+    counted.push({
+      txHash,
+      step: "identity",
+      orderId: null,
+      epoch: block?.epoch ?? -1,
+      blockTime: detail.block_time,
+      feeLovelace: detail.fees,
+      // An anchor is signed and paid by the identity's own wallet, so its
+      // inputs are its payers; there is no script input to filter out.
+      payers: await payersOf(txHash, ""),
+      identity: true,
+    });
+  }
+  return { counted, nonConformant };
+}
+
+/**
+ * Which identifiers have an identity record on chain, newest first.
+ *
+ * identityTxs answers "what did anyqr's footprint do", so it keeps fees
+ * and payers and discards the parsed record. This answers a different
+ * question — "is THIS desk already anchored" — which needs the AID and
+ * nothing else.
+ *
+ * Without it the desk had no way to know, so it offered "Anchor my
+ * identity" again after every reload: a merchant would pay a fee and
+ * write a duplicate record each time they refreshed the page.
+ */
+export async function identityAnchors(
+  max: number,
+): Promise<
+  Array<{
+    aid: string;
+    txHash: string;
+    blockTime: number;
+    /** Claim kinds the record carries. Admission reads these. */
+    claimKinds: string[];
+  }>
+> {
+  const rows = await bf<Array<{ tx_hash: string }>>(
+    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
+  );
+  // THROW, do not return empty. bf() answers null on any failure — a
+  // quota refusal, a timeout, a 500 — and an empty list here is read by
+  // the caller as "this desk is not anchored", which invites a merchant
+  // to pay for a duplicate record. Not knowing must not look like no.
+  if (!rows)
+    throw new Error(
+      "could not read identity anchors from the chain (upstream refused)",
+    );
+  const out: Array<{
+    aid: string;
+    txHash: string;
+    blockTime: number;
+    claimKinds: string[];
+  }> = [];
+  for (const row of rows.slice(0, max)) {
+    const txHash = row.tx_hash;
+    const [detail, meta] = await Promise.all([
+      bf<{ block_time: number }>(`/txs/${txHash}`),
+      metadataOf(txHash),
+    ]);
+    if (!detail || !meta) continue;
+    const anchored = parseIdentityMetadata(txHash, meta);
+    // Same conformance bar as the footprint: a record that fails it is
+    // not one a desk should consider itself anchored by.
+    if (!anchored || checkAnchorConformance(anchored).length > 0) continue;
+    if (!isAnyqrMessage(meta[String(MESSAGE_LABEL)])) continue;
+    // AnchoredIdentity carries the AID at the top level, not nested.
+    if (anchored.aid)
+      out.push({
+        aid: anchored.aid,
+        txHash,
+        blockTime: detail.block_time,
+        // The kinds only — never the identifiers. What a verifier needs
+        // is on chain already; what the desk needs here is whether the
+        // record carries a proof and of what sort.
+        // Top level on AnchoredIdentity, not nested — same shape trap
+        // `aid` set earlier in this function.
+        claimKinds: (anchored.claims ?? []).map((c) => c.kind),
+      });
+  }
+  return out;
+}
+
+/**
+ * Merchant rate quotes, found the same way identity anchors are.
+ *
+ * A quote lives at the quoting merchant's own address, not at the escrow,
+ * so it is found by metadata label rather than by walking an address.
+ *
+ * Only tagged quotes are returned. The selection logic in the SDK then
+ * discards the ones a buyer must not take — expired, altered, or too small
+ * for the order — which is deliberately separate from fetching: what exists
+ * on chain and what a buyer may act on are different questions.
+ */
+export async function quoteTxs(max: number): Promise<PublishedQuote[]> {
+  const rows = await bf<Array<{ tx_hash: string }>>(
+    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
+  );
+  if (!rows) return [];
+
+  const out: PublishedQuote[] = [];
+  for (const row of rows.slice(0, max)) {
+    const meta = await metadataOf(row.tx_hash);
+    if (!meta) continue;
+    if (!isAnyqrMessage(meta[String(MESSAGE_LABEL)])) continue;
+    const quote = parseQuoteMetadata(row.tx_hash, meta);
+    if (quote) out.push(quote);
+  }
+  return out;
+}
+
+/**
+ * Reputation attestations, found by metadata label.
+ *
+ * Like quotes and identities, these sit at the attesting wallet's own
+ * address. Returned raw: the scoring in the SDK does the filtering, because
+ * what exists on chain and what counts toward a score are different
+ * questions and only one of them is this function's business.
+ */
+export async function reputationTxs(
+  max: number,
+): Promise<PublishedReputation[]> {
+  const rows = await bf<Array<{ tx_hash: string }>>(
+    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
+  );
+  if (!rows) return [];
+
+  const out: PublishedReputation[] = [];
+  for (const row of rows.slice(0, max)) {
+    const meta = await metadataOf(row.tx_hash);
+    if (!meta) continue;
+    if (!isAnyqrMessage(meta[String(MESSAGE_LABEL)])) continue;
+    const parsed = parseReputationMetadata(row.tx_hash, meta);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+/**
+ * The claim kinds carried by ONE transaction's identity record.
+ *
+ * Returns `undefined` when that transaction is not an identity record —
+ * a rate quote, for instance, which advances the same thread but carries
+ * no claims. Undefined means "not read", and a caller must not collapse
+ * it to "no claims": that is the same mistake as reading a failed chain
+ * query as "not anchored".
+ */
+export async function claimKindsOfTx(
+  txHash: string,
+): Promise<string[] | undefined> {
+  const meta = await metadataOf(txHash);
+  if (!meta) return undefined;
+  const anchored = parseIdentityMetadata(txHash, meta);
+  if (!anchored || checkAnchorConformance(anchored).length > 0) return undefined;
+  return (anchored.claims ?? []).map((c) => c.kind);
+}

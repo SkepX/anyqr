@@ -3,22 +3,70 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   Blockfrost,
-  Data,
   Lucid,
-  paymentCredentialOf,
   validatorToAddress,
+  validatorToScriptHash,
   type LucidEvolution,
 } from "@lucid-evolution/lucid";
 import {
-  Action,
+  assertEscrowHash,
+  blockfrostUrl,
   createClient,
+  keyHashOfAddress,
+  resolversFromEnv,
+  settlementFromEnv,
+  stablecoinsFromEnv,
+  identityValidator,
+  parseNetwork,
+  type Network,
   type QrpayClient,
 } from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+import { escrowValidator, loadBlueprint } from "@qrpay/sdk/blueprint";
 import type { WireOrder } from "./wire";
 
 const blueprint = loadBlueprint(blueprintPath());
-const validator = pickValidator(blueprint, "escrow.escrow.spend");
+/** The compiled escrow validator. Exported so the declared footprint can
+ *  read its hash from the blueprint rather than restate it. */
+/**
+ * The escrow, with its deploy-time parameters applied.
+ *
+ * `pickValidator` would return the UNAPPLIED script, whose hash is not the
+ * address anything lives at. The fee address and minimum rate are part of
+ * the script's identity: change either and you get a new address, and
+ * orders already placed keep settling under the one they were placed with.
+ *
+ * PROTOCOL_FEE_BPS defaults to 0, which pins the fee ADDRESS but not the
+ * RATE — a buyer building their own transaction cannot redirect the fee,
+ * but can still set it to nothing. Set it before mainnet.
+ */
+let _validator: ReturnType<typeof escrowValidator> | null = null;
+export function validator(): ReturnType<typeof escrowValidator> {
+  // LAZY, and it has to be. Applying the parameters needs ADMIN_ADDRESS,
+  // and `next build` imports this module to collect page data in an
+  // environment where it is not set. Evaluating at module load turned a
+  // missing runtime variable into a build failure.
+  if (!_validator) {
+    const v = escrowValidator(blueprint, {
+      feePkh: adminPkh(),
+      minFeeBps: Number(process.env.PROTOCOL_FEE_BPS ?? 0),
+      settlement: settlementFromEnv(process.env, network(), adminPkh()),
+    });
+    // A parameter that differs from the deployment would put new orders
+    // at a fresh, empty address. Refuse to serve rather than do that.
+    assertEscrowHash(validatorToScriptHash(v), process.env, network());
+    _validator = v;
+  }
+  return _validator;
+}
+
+/**
+ * The identity state thread's validator.
+ *
+ * One compiled script serving two purposes: its hash is both the script
+ * address threads live at and the policy id of their tokens. Resolved from
+ * the same blueprint as the escrow, so a rebuild moves both together.
+ */
+export const identityScript = identityValidator(blueprint);
 
 function blueprintPath(): string {
   // Try the bundled copy first (Vercel / production), then fall back to
@@ -38,51 +86,80 @@ function assertEnv(name: string): string {
   return v;
 }
 
+/**
+ * The chain this deployment talks to. Resolved once, from the environment,
+ * and never defaulted — see `parseNetwork`.
+ */
+export function network(): Network {
+  return parseNetwork(assertEnv("CARDANO_NETWORK"));
+}
+
 async function mkLucid(): Promise<LucidEvolution> {
+  const net = network();
   return await Lucid(
-    new Blockfrost(
-      "https://cardano-preprod.blockfrost.io/api/v0",
-      assertEnv("BLOCKFROST_PROJECT_ID"),
-    ),
-    "Preprod",
+    new Blockfrost(blockfrostUrl(net), assertEnv("BLOCKFROST_PROJECT_ID")),
+    net,
   );
 }
 
 function adminPkh(): string {
-  return paymentCredentialOf(assertEnv("ADMIN_ADDRESS")).hash;
+  return keyHashOfAddress(assertEnv("ADMIN_ADDRESS"), "ADMIN_ADDRESS");
 }
 
 /**
- * Seed for the *relayer* wallet — the one that pays fees and collateral to
- * push `Complete` through after a dispute window closes.
+ * The stablecoins the escrow accepts, the first one the default. Each order
+ * names its own coin; the default only decides what a new order locks when
+ * the buyer has not chosen.
+ */
+export function stablecoins() {
+  return stablecoinsFromEnv(process.env, network());
+}
+
+function defaultCoin(): { policyId: string; assetName: string } {
+  const [c] = stablecoins();
+  return { policyId: c.policyId, assetName: c.assetName };
+}
+
+/** The protocol fee: the escrow's minimum rate, paid to ADMIN_ADDRESS. */
+export function feeConfig(): { bps: number; address: string } | null {
+  const bps = Number(process.env.PROTOCOL_FEE_BPS ?? 0);
+  if (!Number.isInteger(bps) || bps < 0 || bps >= 10_000)
+    throw new Error("PROTOCOL_FEE_BPS must be a whole number of basis points below 10000");
+  if (network() === "Mainnet" && process.env.PROTOCOL_FEE_BPS === undefined)
+    throw new Error("PROTOCOL_FEE_BPS must be set explicitly on mainnet, even to 0");
+  return bps > 0 ? { bps, address: assertEnv("ADMIN_ADDRESS") } : null;
+}
+
+/**
+ * Who settles disputes on NEW orders, and how many of them must agree.
  *
- * This is deliberately NOT the admin key. The validator's Complete branch
- * checks no signature at all (see escrow.ak), so the relayer holds zero
- * authority over an escrow: it cannot redirect funds, cannot resolve a
- * dispute, and cannot spend an order early. It only supplies ada for fees.
- * A compromised relayer costs us its float and nothing else.
+ * Part of the escrow's parameters (see `settlementFromEnv`), so every order
+ * at this address names exactly this set — a buyer cannot choose their own
+ * court. Refused on mainnet unless it is a real threshold.
+ */
+export function resolverConfig(): { keys: string[]; threshold: number } {
+  return resolversFromEnv(process.env, network(), adminPkh());
+}
+
+/**
+ * No signing key is loaded here, and none should be.
+ *
+ * Every state transition is now built in the browser and signed by the party
+ * whose transition it is: the user places, confirms and releases; the
+ * merchant accepts. `ConfirmAndRelease` pays the merchant inside the user's
+ * own confirmation, which is what removed the need for a relayer to push a
+ * fourth transaction — and with it the need for this process to hold a seed
+ * at all.
  *
  * The admin key — the only one the validator ever checks, and only on
- * `Resolve` — is never loaded by this process. It stays offline; the server
- * knows the admin's public key hash and nothing more.
+ * `Resolve` — stays offline. The server knows the admin's public key hash
+ * and nothing more.
  *
- * ADMIN_SEED remains a fallback purely so existing deployments keep working
- * while RELAYER_SEED is provisioned. It is a misconfiguration, not a mode.
+ * `MarkPaid` + `Complete` remain on chain as the merchant's fallback for a
+ * user who never confirms. The merchant pushes that release from their own
+ * wallet; the validator asks for no signature on `Complete`, so anyone can,
+ * but it is no longer us.
  */
-function relayerSeed(): string {
-  const relayer = process.env.RELAYER_SEED?.trim();
-  if (relayer) return relayer;
-  const admin = process.env.ADMIN_SEED?.trim();
-  if (admin) {
-    console.warn(
-      "[qrpay] RELAYER_SEED is unset and ADMIN_SEED is being used to pay " +
-        "release fees. The arbitration key should not be online — provision " +
-        "RELAYER_SEED with a small ada float and remove ADMIN_SEED.",
-    );
-    return admin;
-  }
-  throw new Error("missing env: RELAYER_SEED");
-}
 
 /**
  * Read only qrpay client. No wallet is selected — used for querying escrow
@@ -93,11 +170,8 @@ export async function readOnly(): Promise<QrpayClient> {
   const lucid = await mkLucid();
   return createClient({
     lucid,
-    validator,
-    usdc: {
-      policyId: assertEnv("TUSDC_POLICY_ID"),
-      assetName: assertEnv("TUSDC_ASSET_NAME"),
-    },
+    validator: validator(),
+    usdc: defaultCoin(),
     adminPkh: adminPkh(),
   });
 }
@@ -105,63 +179,39 @@ export async function readOnly(): Promise<QrpayClient> {
 /** Expose the compiled validator + policy config to the browser SDK. */
 export function serverConfig() {
   return {
-    validator: { type: validator.type, script: validator.script },
-    usdc: {
-      policyId: assertEnv("TUSDC_POLICY_ID"),
-      assetName: assertEnv("TUSDC_ASSET_NAME"),
-    },
+    validator: { type: validator().type, script: validator().script },
+    usdc: defaultCoin(),
     adminPkh: adminPkh(),
-    scriptAddress: validatorToAddress("Preprod", validator),
-    network: "Preprod" as const,
+    resolvers: resolverConfig(),
+    // What to call things on screen. A testnet's "tUSDM" and "tADA" on a
+    // mainnet page would be wrong in the most visible place there is.
+    symbols: {
+      stable: stablecoins()[0].symbol,
+      ada: network() === "Mainnet" ? "ADA" : "tADA",
+    },
+    // Every coin an order may lock, so the buyer can choose and each order
+    // can be shown in its own.
+    stablecoins: stablecoins().map(({ symbol, policyId, assetName, decimals }) => ({
+      symbol,
+      policyId,
+      assetName,
+      decimals,
+    })),
+    // The fee the escrow REQUIRES. Without it the browser placed every
+    // order at 0 bps, which the minting policy refuses the moment
+    // PROTOCOL_FEE_BPS is above zero.
+    fee: feeConfig(),
+    scriptAddress: validatorToAddress(network(), validator()),
+    network: network(),
+    // Derived from the configured network, so Preprod and Mainnet need no
+    // branching anywhere downstream — the browser is handed an address
+    // that already belongs to the chain it is talking to.
+    identity: {
+      validator: { type: identityScript.type, script: identityScript.script },
+      address: validatorToAddress(network(), identityScript),
+      policyId: validatorToScriptHash(identityScript),
+    },
   };
-}
-
-/**
- * Relayed escrow release: after the dispute window, spend the Paid escrow
- * UTxO and pay the USDC to the merchant's address. The validator's Complete
- * branch requires no signature at all — only that the funds land at the
- * merchant's payment key after the deadline — which is what makes the
- * release automatic (no wallet popup) and what lets a keyless-authority
- * relayer submit it. The relayer supplies fees and collateral, nothing else;
- * any wallet could push the same transaction and the outcome is identical.
- */
-export async function relayCompleteOrder(
-  orderId: string,
-  merchantAddress: string,
-): Promise<string> {
-  const client = await readOnly();
-  const lucid = client.cfg.lucid;
-  lucid.selectWallet.fromSeed(relayerSeed());
-
-  const r = await client.findOrderById(orderId);
-  if (r.isErr()) throw new Error(`order not found on-chain: ${orderId}`);
-  const order = r.value;
-  if (order.datum.status !== "Paid")
-    throw new Error(`order not in Paid state: ${String(order.datum.status)}`);
-  const deadline = Number(order.datum.dispute_deadline);
-  // The release tx's validity starts at deadline+1s; submitting the
-  // moment the countdown ends can be one slot too early for the node
-  // (OutsideValidityIntervalUTxO). Wait out the last few seconds here
-  // instead of failing and retrying 20s later.
-  const waitMs = deadline + 3_000 - Date.now();
-  if (waitMs > 20_000) throw new Error("dispute window still open");
-  if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
-  const merchantPkh = order.datum.merchant;
-  if (!merchantPkh || paymentCredentialOf(merchantAddress).hash !== merchantPkh)
-    throw new Error("merchantAddress does not match the order's merchant");
-
-  const tx = await lucid
-    .newTx()
-    .collectFrom([order.utxo], Data.to("Complete", Action))
-    .attach.SpendingValidator(client.cfg.validator)
-    .pay.ToAddress(merchantAddress, {
-      [client.usdcUnit]: order.datum.usdc_amount,
-    })
-    .validFrom(deadline + 1_000)
-    .validTo(Date.now() + 5 * 60_000)
-    .complete();
-  const signed = await tx.sign.withWallet().complete();
-  return await signed.submit();
 }
 
 export function toWireOrder(o: {
@@ -179,6 +229,11 @@ export function toWireOrder(o: {
     accept_deadline: bigint;
     complete_deadline: bigint;
     dispute_deadline: bigint;
+    resolvers: string[];
+    resolver_threshold: bigint;
+    resolve_deadline: bigint;
+    usdc_policy: string;
+    usdc_name: string;
   };
 }): WireOrder {
   return {
@@ -196,5 +251,9 @@ export function toWireOrder(o: {
     acceptDeadline: Number(o.datum.accept_deadline),
     completeDeadline: Number(o.datum.complete_deadline),
     disputeDeadline: Number(o.datum.dispute_deadline),
+    resolvers: o.datum.resolvers,
+    resolverThreshold: Number(o.datum.resolver_threshold),
+    resolveDeadline: Number(o.datum.resolve_deadline),
+    stablecoin: { policyId: o.datum.usdc_policy, assetName: o.datum.usdc_name },
   };
 }

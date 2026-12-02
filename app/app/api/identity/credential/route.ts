@@ -1,0 +1,133 @@
+import { NextResponse } from "next/server";
+import { signifyAgent } from "@qrpay/sdk";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/**
+ * Issue anyqr's credential for a merchant desk, and return the chain.
+ *
+ * POST { aid, pkh, corridors } -> { credentialSaid, chain, schemaSaid }
+ *
+ * The chain is what an AUTH_BEGIN publishes: the credential, the issuer's
+ * key event log and the registry events, so a verifier can check who
+ * vouched for this desk without asking us for anything afterwards.
+ *
+ * WHY THE SERVER HOLDS THIS KEY. The assertion is ours — "this is a desk
+ * anyqr recognises" — so the key that makes it has to be ours too. It is
+ * a narrow key: it can issue and revoke credentials and nothing else. It
+ * cannot seal a merchant's attestations, spend an escrow, or resolve a
+ * dispute. The merchant's own passcode is derived in their browser from a
+ * signature by their wallet and never reaches us, so we cannot act as
+ * them. That asymmetry is the design, not an accident of deployment.
+ *
+ * WHAT THIS DOES NOT ESTABLISH. It does not verify that the caller
+ * controls the AID they are asking about. It does not need to: a
+ * credential about someone else's AID is useless to the requester,
+ * because publishing attestations under it requires seals in that AID's
+ * key event log, which only its controller can write. What a caller could
+ * do is make us issue credentials about arbitrary identifiers, which is a
+ * noise problem rather than an authority one — worth rate limiting before
+ * this is public, and worth revisiting if the credential ever carries a
+ * claim stronger than "we recognise this desk".
+ */
+const ISSUER_NAME = process.env.ANYQR_ISSUER_NAME ?? "anyqr-issuer";
+const REGISTRY_NAME = process.env.ANYQR_ISSUER_REGISTRY_NAME ?? "anyqr-desks";
+
+export async function POST(req: Request) {
+  const bran = process.env.ANYQR_ISSUER_BRAN?.trim();
+  const url = process.env.KERIA_URL?.trim();
+  const bootUrl = process.env.KERIA_BOOT_URL?.trim();
+  const schemaSaid = process.env.ANYQR_SCHEMA_SAID?.trim();
+  const schemaOobi = process.env.ANYQR_SCHEMA_OOBI?.trim();
+  const witnesses = (process.env.KERI_WITNESSES ?? "")
+    .split(",")
+    .map((w) => w.trim())
+    .filter(Boolean);
+
+  if (!bran || !url || !bootUrl || !schemaSaid)
+    return NextResponse.json(
+      {
+        error:
+          "credential issuance is not configured: ANYQR_ISSUER_BRAN, " +
+          "KERIA_URL, KERIA_BOOT_URL and ANYQR_SCHEMA_SAID are all required. " +
+          "Run scripts/issuer-bootstrap.mjs first.",
+      },
+      { status: 503 },
+    );
+
+  let body: { aid?: unknown; pkh?: unknown; corridors?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "expected a JSON body" }, { status: 400 });
+  }
+
+  const aid = typeof body.aid === "string" ? body.aid.trim() : "";
+  // CESR qb64 for a self-addressing or transferable prefix: 44 characters.
+  // A basic B-prefix has no key event log, so no seal can ever exist for
+  // it and a credential about one would vouch for something unusable.
+  if (!/^[DE][A-Za-z0-9_-]{43}$/.test(aid))
+    return NextResponse.json(
+      {
+        error:
+          "aid must be a transferable or self-addressing CESR identifier; " +
+          "a basic prefix has no key event log and cannot carry a seal",
+      },
+      { status: 400 },
+    );
+
+  const pkh = typeof body.pkh === "string" ? body.pkh : "";
+  if (!/^[0-9a-f]{56}$/.test(pkh))
+    return NextResponse.json(
+      { error: "pkh must be a 28-byte payment key hash in hex" },
+      { status: 400 },
+    );
+
+  const corridors = Array.isArray(body.corridors)
+    ? body.corridors.filter((c): c is string => typeof c === "string").join(",")
+    : "";
+
+  try {
+    const agent = await signifyAgent({
+      url,
+      bootUrl,
+      bran,
+      witnesses,
+      witnessOobis: (process.env.KERI_WITNESS_OOBIS ?? "")
+        .split(",")
+        .map((w) => w.trim())
+        .filter(Boolean),
+      toad: process.env.KERI_TOAD ? Number(process.env.KERI_TOAD) : undefined,
+    });
+
+    // Resolving is idempotent and cheap; issuing against a schema the
+    // agent has never seen fails with an error that does not say so.
+    if (schemaOobi) await agent.resolveSchema(schemaOobi);
+
+    const issuerAid = await agent.aidFor(ISSUER_NAME);
+    const registry = await agent.registryFor(ISSUER_NAME, REGISTRY_NAME);
+
+    const credentialSaid = await agent.issueCredential(ISSUER_NAME, {
+      registry,
+      schema: schemaSaid,
+      holder: aid,
+      attributes: { pkh, ...(corridors ? { corridors } : {}) },
+    });
+
+    const chain = await agent.credentialChain(credentialSaid);
+
+    return NextResponse.json({
+      credentialSaid,
+      chain,
+      schemaSaid,
+      issuerAid,
+      registry,
+    });
+  } catch (e) {
+    return NextResponse.json(
+      { error: String(e instanceof Error ? e.message : e).slice(0, 400) },
+      { status: 502 },
+    );
+  }
+}

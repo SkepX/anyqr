@@ -1,0 +1,132 @@
+"use client";
+import { useEffect, useState } from "react";
+import { anchorMyIdentity } from "../lib/anchor";
+import { keriConfig } from "../lib/keri";
+import { scanTxUrl } from "../lib/client-sdk";
+import { useWalletConnect } from "../lib/wallet";
+
+/**
+ * A buyer anchoring their own identity.
+ *
+ * Offered rather than required. A buyer's record is deliberately thin —
+ * they are risking their own money and have far less to prove than a
+ * merchant — and anchoring costs a transaction fee, so it is their choice
+ * whether an account has a history before it has a reputation.
+ *
+ * The identifier comes from their own wallet, so it is theirs: reconnecting
+ * the same wallet anywhere recovers the same identity, and nobody,
+ * including us, can attest as them.
+ */
+export function IdentityCard() {
+  const { conn, getApi } = useWalletConnect();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [txHash, setTxHash] = useState<string | null>(null);
+  const [aid, setAid] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    try {
+      setDismissed(localStorage.getItem("anyqr.buyer.identityDismissed") === "1");
+      const held = localStorage.getItem("anyqr.buyer.identityTx");
+      if (held) setTxHash(held);
+    } catch {
+      /* storage blocked: show the offer, it is only an offer */
+    }
+  }, []);
+
+  if (keriConfig() === null || !conn || dismissed) return null;
+
+  const anchor = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
+      const pkh = paymentCredentialOf(conn.address).hash;
+      const result = await anchorMyIdentity(getApi, conn.address, {
+        v: 1,
+        pkh,
+        claims: [],
+        role: "buyer",
+        ...(name.trim() ? { displayName: name.trim() } : {}),
+      });
+      setTxHash(result.txHash);
+      setAid(result.aid);
+      try {
+        localStorage.setItem("anyqr.buyer.identityTx", result.txHash);
+      } catch {
+        /* the chain is the record; this is only so the card stops asking */
+      }
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismiss = () => {
+    setDismissed(true);
+    try {
+      localStorage.setItem("anyqr.buyer.identityDismissed", "1");
+    } catch {
+      /* it will ask again next time, which is a small cost */
+    }
+  };
+
+  if (txHash)
+    return (
+      <div className="card mb-6">
+        <div className="eyebrow mb-2">Your identity</div>
+        {aid && <div className="text-xs font-mono break-all mb-2">{aid}</div>}
+        <a
+          href={scanTxUrl(txHash) ?? undefined}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm underline text-[color:var(--success)]"
+        >
+          Anchored on chain ✓
+        </a>
+      </div>
+    );
+
+  return (
+    <div className="card mb-6">
+      <div className="eyebrow mb-2">Optional</div>
+      <div className="text-sm font-medium mb-1">Anchor your identity</div>
+      <div className="text-sm text-[color:var(--text-muted)] mb-3 max-w-prose">
+        Gives this wallet a history that merchants can see, signed by an
+        identifier only you control. Costs one transaction fee. You can pay
+        without it.
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 48))}
+          placeholder="Display name (optional)"
+          className="px-3 py-2 rounded border border-[color:var(--border-soft)] bg-[color:var(--surface)] text-sm"
+        />
+        <button
+          type="button"
+          onClick={anchor}
+          disabled={busy}
+          className="btn btn-primary text-sm px-4 py-2 disabled:opacity-50"
+        >
+          {busy ? "Anchoring…" : "Anchor"}
+        </button>
+        <button
+          type="button"
+          onClick={dismiss}
+          className="text-xs text-[color:var(--text-muted)] hover:text-[color:var(--text)] underline"
+        >
+          Not now
+        </button>
+      </div>
+      {error && (
+        <div className="text-xs text-[color:var(--warning)] mt-2 break-words">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}

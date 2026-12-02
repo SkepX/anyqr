@@ -21,6 +21,25 @@ export declare const OrderSchema: import("@lucid-evolution/lucid").TObject<{
     complete_deadline: import("@lucid-evolution/lucid").TUnsafe<bigint>;
     dispute_deadline: import("@lucid-evolution/lucid").TUnsafe<bigint>;
     admin: import("@lucid-evolution/lucid").TUnsafe<string>;
+    merchant_aid: import("@lucid-evolution/lucid").TUnsafe<string | null>;
+    max_order_usdc: import("@lucid-evolution/lucid").TUnsafe<bigint | null>;
+    fee_bps: import("@lucid-evolution/lucid").TUnsafe<bigint>;
+    fee_addr: import("@lucid-evolution/lucid").TUnsafe<string>;
+    /** Set by RaiseDispute; 0 otherwise. See the Aiken Order. */
+    resolve_deadline: import("@lucid-evolution/lucid").TUnsafe<bigint>;
+    /**
+     * Keys that may settle a dispute, and how many must sign.
+     *
+     * Supersedes `admin`, which stays above only so field position — and so
+     * the CBOR layout — remains append-only. The validator no longer reads
+     * it, so holding that key alone settles nothing.
+     *
+     * The validator refuses a threshold below 1, a threshold larger than
+     * the list, and duplicate resolvers: [A, A, B] at a threshold of 2 is a
+     * 1-of-3 that reads as a 2-of-3.
+     */
+    resolvers: import("@lucid-evolution/lucid").TArray<import("@lucid-evolution/lucid").TUnsafe<string>>;
+    resolver_threshold: import("@lucid-evolution/lucid").TUnsafe<bigint>;
 }>;
 export type OrderDatum = Data.Static<typeof OrderSchema>;
 export declare const OrderDatum: OrderDatum;
@@ -29,6 +48,8 @@ export declare const ActionSchema: import("@lucid-evolution/lucid").TUnion<(impo
     Accept: import("@lucid-evolution/lucid").TObject<{
         merchant: import("@lucid-evolution/lucid").TUnsafe<string>;
         merchant_pubkey: import("@lucid-evolution/lucid").TUnsafe<string>;
+        merchant_aid: import("@lucid-evolution/lucid").TUnsafe<string>;
+        max_order_usdc: import("@lucid-evolution/lucid").TUnsafe<bigint>;
     }>;
 }> | import("@lucid-evolution/lucid").TObject<{
     SetPaymentAddr: import("@lucid-evolution/lucid").TObject<{
@@ -38,7 +59,7 @@ export declare const ActionSchema: import("@lucid-evolution/lucid").TUnion<(impo
     Resolve: import("@lucid-evolution/lucid").TObject<{
         to_merchant: import("@lucid-evolution/lucid").TUnsafe<boolean>;
     }>;
-}>)[]>;
+}> | import("@lucid-evolution/lucid").TLiteral<"ConfirmAndRelease"> | import("@lucid-evolution/lucid").TLiteral<"TimeoutRefund">)[]>;
 export type Action = Data.Static<typeof ActionSchema>;
 export declare const Action: Action;
 //# sourceMappingURL=types.d.ts.map

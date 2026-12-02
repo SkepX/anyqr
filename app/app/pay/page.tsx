@@ -2,12 +2,20 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { COUNTRIES } from "../lib/countries";
+import { formatUsdc, minorPerMajor, quote as priceOrder } from "@qrpay/sdk";
 import {
   buildClient,
   isStaleUtxoError,
   refreshWalletView,
   signAndSubmitPrepared,
   withTxLock,
+  bfBase,
+  fetchConfig,
+  scanTxUrl,
+  stableSymbol,
+  coinBalances,
+  formatUnits,
+  type CoinBalance,
 } from "../lib/client-sdk";
 import {
   isDeadChannelError,
@@ -16,6 +24,8 @@ import {
   type Cip30Api,
 } from "../lib/wallet";
 import { WalletButton } from "../components/WalletButton";
+import { DisputeStatus } from "../components/DisputeStatus";
+import { CoinSymbol } from "../components/Symbols";
 
 function randomOrderId(): string {
   const bytes = new Uint8Array(8);
@@ -23,12 +33,29 @@ function randomOrderId(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Fair rate: 1 tUSDM = ₹97.65. Buyer pays with a 2% spread that becomes the
-// merchant's earnings. Effective rate = 0.012 * 1.02 = 0.01224 tUSDM/INR.
-const FAIR_RATE_USDC_PER_INR = 1 / 97.65;
-const MERCHANT_SPREAD = 0.02;
-const RATE_USDC_PER_INR = FAIR_RATE_USDC_PER_INR * (1 + MERCHANT_SPREAD);
-const SCAN_URL = "https://preprod.cardanoscan.io/transaction/";
+/**
+ * The spread used when no merchant has quoted this corridor.
+ *
+ * A fallback, not the price. Merchants publish their own spreads on chain
+ * and the cheapest live quote wins — this is what a buyer pays before any
+ * merchant has competed for their order.
+ */
+const DEFAULT_SPREAD_BPS = 200;
+
+/**
+ * anyqr's fee, in basis points. Zero until the validator splits it out at
+ * release — charging a fee the contract cannot route would just mean the
+ * merchant collecting it.
+ */
+const PROTOCOL_FEE_BPS = 0;
+
+interface Rates {
+  rates: Record<string, number>;
+  source: string;
+  upstreamAt: string | null;
+  fetchedAt: number;
+  stale: boolean;
+}
 
 type Status =
   | "review"
@@ -56,11 +83,29 @@ function PayInner() {
   const [amount, setAmount] = useState(amStr);
   const [status, setStatus] = useState<Status>("review");
   const [orderId, setOrderId] = useState<string | null>(null);
+  /**
+   * When this page first saw the order accepted.
+   *
+   * The reputation attestation records `settleMs`, which the schema
+   * defines as accept -> release. Nothing else on the client knows when
+   * the merchant accepted: the datum carries deadlines, not timestamps,
+   * and `placedAt` would overstate it by however long the order sat on
+   * the board. Null until observed, and an attestation is not published
+   * without it rather than published with a number nobody measured.
+   */
+  const acceptedAtRef = useRef<number | null>(null);
   const [placeTx, setPlaceTx] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [seenOnChain, setSeenOnChain] = useState(false);
-  const [balance, setBalance] = useState<string | null>(null);
-  const lastReleasePoke = useRef(0);
+  // Every accepted coin's balance, and which one this order pays with.
+  // The buyer chooses; by default it is whichever they hold most of.
+  const [coinBals, setCoinBals] = useState<CoinBalance[] | null>(null);
+  const [payCoin, setPayCoin] = useState<string | null>(null);
+  const chosenCoin =
+    coinBals?.find((c) => c.policyId + c.assetName === payCoin) ??
+    (coinBals ? [...coinBals].sort((a, b) => (b.units > a.units ? 1 : b.units < a.units ? -1 : 0))[0] : undefined);
+  const balance = chosenCoin ? formatUnits(chosenCoin.units) : null;
+  const coinSym = chosenCoin?.symbol ?? stableSymbol();
   // When the current order's place tx was initiated — drives the
   // accept-window expiry check (restored across reloads).
   const startedAtRef = useRef<number>(Date.now());
@@ -88,6 +133,7 @@ function PayInner() {
         savedAt?: number;
         startedAt?: number;
         amount?: string;
+        payCoin?: string;
       };
       const age = Date.now() - (parsed.startedAt ?? parsed.savedAt ?? 0);
       if (!parsed.status || !inFlightStatuses.has(parsed.status)) {
@@ -108,6 +154,7 @@ function PayInner() {
         setOrderId(parsed.orderId);
         setPlaceTx(parsed.placeTx ?? null);
         if (parsed.amount) setAmount(parsed.amount);
+        if (parsed.payCoin) setPayCoin(parsed.payCoin);
         startedAtRef.current = parsed.startedAt ?? parsed.savedAt ?? Date.now();
         setStatus(parsed.status);
       }
@@ -129,35 +176,27 @@ function PayInner() {
         placeTx,
         status,
         amount,
+        payCoin: chosenCoin ? chosenCoin.policyId + chosenCoin.assetName : undefined,
         savedAt: Date.now(),
         startedAt: startedAtRef.current,
       }),
     );
-  }, [orderId, placeTx, status, amount, sessionKey]);
+  }, [orderId, placeTx, status, amount, sessionKey, chosenCoin]);
 
   // Read connected wallet's tUSDM balance via Blockfrost.
   useEffect(() => {
     if (!conn) {
-      setBalance(null);
+      setCoinBals(null);
       return;
     }
     let live = true;
-    const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-    const unit =
-      process.env.NEXT_PUBLIC_TUSDC_POLICY_ID! +
-      process.env.NEXT_PUBLIC_TUSDC_ASSET_NAME!;
+    // Every coin the escrow accepts, read on the configured chain — see
+    // coinBalances.
     const tick = () =>
-      fetch(
-        `https://cardano-preprod.blockfrost.io/api/v0/addresses/${conn.address}`,
-        { headers: { project_id: key ?? "" } },
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!live || !d?.amount) return;
-          const asset = d.amount.find(
-            (a: { unit: string; quantity: string }) => a.unit === unit,
-          );
-          setBalance(asset ? (Number(asset.quantity) / 1_000_000).toFixed(3) : "0.000");
+      coinBalances(conn.address)
+        .then((bs) => {
+          if (!live || !bs) return;
+          setCoinBals(bs);
         })
         .catch(() => {});
     tick();
@@ -168,11 +207,124 @@ function PayInner() {
     };
   }, [conn]);
 
+  // Live FX. Null until it lands, and null again if the source cannot be
+  // reached — in which case we do not quote at all rather than quote off a
+  // number we cannot stand behind.
+  const [rates, setRates] = useState<Rates | null>(null);
+  const [rateError, setRateError] = useState<string | null>(null);
+
+  /**
+   * The cheapest live quote for this corridor, if a merchant has published
+   * one. Null means nobody has, and the default spread applies.
+   */
+  const [quote, setQuote] = useState<{
+    spreadBps: number;
+    pkh: string;
+    maxOrderUsdc: string;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const corridor = `${ccy.rail}:${ccyCode}`;
+    const load = () =>
+      fetch(`/api/quotes?corridor=${encodeURIComponent(corridor)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!live) return;
+          setQuote(d?.best ?? null);
+        })
+        .catch(() => {
+          // No quotes is a normal state, not an error — the default
+          // spread applies and the buyer is told what they are paying.
+          if (live) setQuote(null);
+        });
+    load();
+    const iv = setInterval(load, 120_000);
+    return () => {
+      live = false;
+      clearInterval(iv);
+    };
+  }, [ccy.rail, ccyCode]);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      fetch("/api/rates")
+        .then(async (r) => {
+          if (!r.ok) throw new Error("rate unavailable");
+          return (await r.json()) as Rates;
+        })
+        .then((d) => {
+          if (!live) return;
+          setRates(d);
+          setRateError(null);
+        })
+        .catch(() => {
+          if (!live) return;
+          setRates(null);
+          setRateError(
+            "Can't reach an exchange rate right now — try again in a moment.",
+          );
+        });
+    load();
+    const iv = setInterval(load, 60_000);
+    return () => {
+      live = false;
+      clearInterval(iv);
+    };
+  }, []);
+
   const fiatAmt = Number(amount) || 0;
-  const usdcAmt = useMemo(
-    () => (fiatAmt * RATE_USDC_PER_INR).toFixed(3),
-    [fiatAmt],
-  );
+
+  /**
+   * The priced order, or null while there is no rate or no amount.
+   *
+   * The spread comes from the cheapest live merchant quote that covers
+   * this order size, falling back to the default when nobody has quoted.
+   * Checking the size here and not only in the selector matters: a quote
+   * capped below this order is not an offer for it.
+   */
+  const quoted = useMemo(() => {
+    const rate = rates?.rates[ccyCode];
+    if (!rate || fiatAmt <= 0) return null;
+    try {
+      const scale = minorPerMajor(ccyCode);
+      const fiatMinor = BigInt(Math.round(fiatAmt * scale));
+      const provisional = priceOrder({
+        fiatMinor,
+        minorPerMajor: scale,
+        localPerUsd: rate,
+        merchantSpreadBps: quote?.spreadBps ?? DEFAULT_SPREAD_BPS,
+        protocolFeeBps: PROTOCOL_FEE_BPS,
+      });
+      const covered =
+        !quote || BigInt(quote.maxOrderUsdc) >= provisional.usdcUnits;
+      if (covered) return provisional;
+      // The quote does not cover this order, so it is not the price.
+      return priceOrder({
+        fiatMinor,
+        minorPerMajor: scale,
+        localPerUsd: rate,
+        merchantSpreadBps: DEFAULT_SPREAD_BPS,
+        protocolFeeBps: PROTOCOL_FEE_BPS,
+      });
+    } catch {
+      return null;
+    }
+  }, [rates, ccyCode, fiatAmt, quote]);
+
+  /** Whether the price shown came from a merchant's published quote. */
+  const quotedByMerchant = useMemo(() => {
+    if (!quote || !quoted) return false;
+    return BigInt(quote.maxOrderUsdc) >= quoted.usdcUnits;
+  }, [quote, quoted]);
+
+  const usdcAmt = quoted ? formatUsdc(quoted.usdcUnits).slice(0, -3) : "—";
+
+  /** One line explaining the spread, so the price is never unexplained. */
+  const priceNote = !quoted
+    ? null
+    : quotedByMerchant
+      ? `Best merchant quote: ${((quote!.spreadBps) / 100).toFixed(2)}% over the market rate.`
+      : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`;
 
   const pay = async () => {
     if (fiatAmt <= 0) {
@@ -185,8 +337,14 @@ function PayInner() {
     setSeenOnChain(false);
     try {
       if (!conn) throw new Error("Connect a wallet first");
-      const usdcUnits = BigInt(Math.round(fiatAmt * RATE_USDC_PER_INR * 1_000_000));
-      const fiatUnits = Math.round(fiatAmt * 100);
+      if (!quoted)
+        throw new Error(
+          rateError ?? "No exchange rate yet — wait a moment and try again.",
+        );
+      const usdcUnits = quoted.usdcUnits;
+      // Minor units are NOT always hundredths: dong and rupiah are quoted
+      // whole, and treating them as cents misprices by a factor of 100.
+      const fiatUnits = Math.round(fiatAmt * minorPerMajor(ccyCode));
       const newOrderId = randomOrderId();
 
       const runOnce = async (api: Cip30Api): Promise<string> => {
@@ -197,6 +355,10 @@ function PayInner() {
           usdcAmount: usdcUnits,
           fiatAmount: BigInt(fiatUnits),
           fiatCurrency: ccyCode,
+          // The coin the buyer chose; the escrow refuses one it does not list.
+          stablecoin: chosenCoin
+            ? { policyId: chosenCoin.policyId, assetName: chosenCoin.assetName }
+            : undefined,
           acceptWindowMin: 10,
           completeWindowMin: 30,
         });
@@ -223,24 +385,18 @@ function PayInner() {
         }
       });
 
-      // record off-chain metadata so the merchant can render the QR + so
-      // /api/orders/mine can list this order for the buyer's Recent view.
-      const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
-      const userPkh = paymentCredentialOf(conn.address).hash;
-      await fetch("/api/orders/register", {
+      // The only thing worth recording off chain is the shop's NAME, for
+      // this buyer's own screen. Everything else — the amounts, the buyer,
+      // the transaction hash, and the address itself — is on chain: in the
+      // datum, or derivable from this transaction's own CIP-20 tag.
+      //
+      // Deliberately not awaited and not fatal. A label is not worth
+      // blocking a placed order on.
+      void fetch("/api/orders/register", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          orderId: newOrderId,
-          paymentAddress: pa,
-          payeeName: pn,
-          fiatAmount: fiatAmt,
-          fiatCurrency: ccyCode,
-          usdcAmount: usdcUnits.toString(),
-          userPkh,
-          placeTxHash,
-        }),
-      });
+        body: JSON.stringify({ orderId: newOrderId, payeeName: pn }),
+      }).catch(() => {});
 
       setOrderId(newOrderId);
       setPlaceTx(placeTxHash);
@@ -282,6 +438,10 @@ function PayInner() {
           disputeDeadline?: number;
           acceptTxHash?: string | null;
           buyerConfirmedTxHash?: string | null;
+          /** The merchant's ECIES key, published when they accepted. */
+          merchantPubkey?: string;
+          /** Set once the shop's address is on chain, encrypted to them. */
+          encryptedPaymentAddr?: string;
         }>;
       };
       // An entirely-empty list is infrastructure noise (a lambda whose
@@ -352,7 +512,15 @@ function PayInner() {
       // waiting a full block per stage made each step feel stuck for
       // 30-60s.
       const accepted = me.status === "Accepted" || !!me.acceptTxHash;
-      if (accepted && status === "placed") setStatus("accepted");
+      if (accepted && status === "placed") {
+        acceptedAtRef.current ??= Date.now();
+        setStatus("accepted");
+      }
+      // The merchant publishes an ECIES key when they accept; the shop's
+      // address is pushed on chain encrypted to it. Track both so the UI
+      // can ask for the push exactly once.
+      setMerchantPubkey(me.merchantPubkey || null);
+      setAddressPushed(!!me.encryptedPaymentAddr);
       if (accepted && me.merchantPaid && status === "accepted") {
         setStatus("merchant_paid");
       }
@@ -362,22 +530,11 @@ function PayInner() {
       ) {
         setStatus("paid");
       }
-      // Poke the server-side release once the dispute window closes, so
-      // the escrow settles even if the merchant closed their tab. The
-      // endpoint is idempotent; throttle to one poke per 30s.
-      if (
-        me.status === "Paid" &&
-        me.disputeDeadline &&
-        Date.now() > me.disputeDeadline + 2_000 &&
-        Date.now() - lastReleasePoke.current > 30_000
-      ) {
-        lastReleasePoke.current = Date.now();
-        void fetch("/api/orders/auto-complete", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ orderId }),
-        }).catch(() => {});
-      }
+      // No release to poke for any more. ConfirmAndRelease paid the
+      // merchant inside the user's own confirmation, so an order that
+      // reaches "paid" here is already settled. An order still sitting in
+      // Paid means the MERCHANT marked it, not the user — that one waits
+      // on the merchant's own Complete, which they push themselves.
     }, 2000);
     return () => clearInterval(iv);
   }, [orderId, status, seenOnChain]);
@@ -390,11 +547,19 @@ function PayInner() {
     fiatAmount: string;
     fiatCurrency: string;
     usdcAmount: string;
+    /** The coin it locked. */
+    stablecoin?: { policyId: string; assetName: string };
   }
   interface InflightOrder extends LockedOrder {
     status: string;
     merchantPaid?: number | null;
     placeTxHash?: string | null;
+    /** After this, the user can force a refund without the merchant. */
+    completeDeadline?: number | null;
+    /** While an order is Paid, the window in which the user can dispute. */
+    disputeDeadline?: number | null;
+    /** While Disputed: after this, an unresolved dispute refunds the user. */
+    resolveDeadline?: number | null;
   }
   const [locked, setLocked] = useState<LockedOrder[]>([]);
   const [inflight, setInflight] = useState<InflightOrder[]>([]);
@@ -432,6 +597,7 @@ function PayInner() {
             (o) =>
               o.status === "Accepted" ||
               o.status === "Paid" ||
+              o.status === "Disputed" ||
               (o.status === "Placed" &&
                 (o.acceptDeadline ?? 0) >= Date.now() - 5_000),
           ),
@@ -458,19 +624,103 @@ function PayInner() {
     else setStatus("placed");
   };
 
-  // Reclaim the escrowed tUSDM of an expired Placed order (the on-chain
-  // CancelUnaccepted path — user signature required, funds return to the
-  // buyer). Available any time while the order sits unaccepted.
-  const [reclaiming, setReclaiming] = useState(false);
-  const reclaim = async (targetOrderId: string) => {
-    setReclaiming(true);
+  /**
+   * The user's three ways out of an escrow, all of them on chain and all
+   * signed by the user.
+   *
+   *   cancel   no merchant took it — reclaim the stablecoin outright.
+   *   dispute  a merchant took it, and something is wrong: freeze the
+   *            escrow so neither side can move it until an admin rules.
+   *   refund   the merchant accepted and then did nothing. After the
+   *            complete deadline the user takes their own funds back
+   *            without needing the merchant to agree.
+   *
+   * One function because they differ only in the redeemer and the message:
+   * the wallet handling, the dead-channel retry and the already-settled
+   * case are identical, and three copies of that is three places for them
+   * to drift.
+   */
+  type Escape = "cancel" | "dispute" | "refund";
+  const ESCAPE_DONE: Record<Escape, string> = {
+    cancel: "Reclaimed ✓ — your funds are on their way back to your wallet.",
+    dispute:
+      "Disputed ✓ — the escrow is frozen. Neither side can move it until an admin rules on it.",
+    refund: "Refunded ✓ — your funds are on their way back to your wallet.",
+  };
+  /** The merchant's ECIES key, once they have accepted. */
+  const [merchantPubkey, setMerchantPubkey] = useState<string | null>(null);
+  /** Whether the datum already carries the encrypted address. */
+  const [addressPushed, setAddressPushed] = useState(false);
+  const [pushingAddress, setPushingAddress] = useState(false);
+
+  /**
+   * Send the shop's address to the merchant, encrypted to their key.
+   *
+   * The merchant cannot pay without it, and it must not be public: it
+   * identifies the shop, and on UPI or Pix it is enough to send money to
+   * them. So it goes on chain as ECIES ciphertext that only the merchant
+   * holding this order can open — never through our registry in clear text,
+   * which is what happened before.
+   *
+   * The user signs and pays for this, as they do every other step.
+   */
+  const sendAddress = async () => {
+    if (!orderId || !merchantPubkey) return;
+    setPushingAddress(true);
+    setError(null);
+    try {
+      const runOnce = async (api: Cip30Api): Promise<string> => {
+        const { setPaymentAddr, encryptForMerchant } = await import("@qrpay/sdk");
+        const client = await buildClient(api, 8);
+        const encrypted = encryptForMerchant(pa, merchantPubkey);
+        const prepared = await setPaymentAddr(client).prepare({
+          orderId,
+          encrypted,
+        });
+        if (prepared.isErr()) {
+          if (isDeadChannelError(prepared.error)) throw prepared.error;
+          throw new Error(String(prepared.error.message).slice(0, 400));
+        }
+        return await signAndSubmitPrepared(client, prepared.value, getApi);
+      };
+      const txHash = await withTxLock(async () => {
+        const api = await getApi();
+        if (!api) throw new Error("Wallet unavailable");
+        try {
+          return await withWalletKeepAlive(api, () => runOnce(api));
+        } catch (e) {
+          if (!isDeadChannelError(e)) throw e;
+          const fresh = await getApi({ fresh: true });
+          if (!fresh) throw e;
+          return await withWalletKeepAlive(fresh, () => runOnce(fresh));
+        }
+      });
+      console.log("[setAddr] tx", txHash);
+      setAddressPushed(true);
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    } finally {
+      setPushingAddress(false);
+    }
+  };
+
+  const [escaping, setEscaping] = useState<Escape | null>(null);
+  const reclaiming = escaping !== null;
+  const escape = async (targetOrderId: string, kind: Escape) => {
+    setEscaping(kind);
     setError(null);
     setReclaimNote(null);
     try {
       const runOnce = async (api: Cip30Api): Promise<string> => {
-        const { cancelUnaccepted } = await import("@qrpay/sdk");
+        const sdk = await import("@qrpay/sdk");
+        const action =
+          kind === "cancel"
+            ? sdk.cancelUnaccepted
+            : kind === "dispute"
+              ? sdk.raiseDispute
+              : sdk.refund;
         const client = await buildClient(api, 8);
-        const prepared = await cancelUnaccepted(client).prepare({
+        const prepared = await action(client).prepare({
           orderId: targetOrderId,
         });
         if (prepared.isErr()) {
@@ -491,19 +741,65 @@ function PayInner() {
           return await withWalletKeepAlive(fresh, () => runOnce(fresh));
         }
       });
-      console.log("[reclaim] tx", txHash);
-      setLocked((prev) => prev.filter((l) => l.orderId !== targetOrderId));
-      setReclaimNote("Reclaimed ✓ — tUSDM is on its way back to your wallet.");
+      console.log(`[${kind}] tx`, txHash);
+      // A dispute leaves the order on chain, frozen; the other two end it.
+      if (kind !== "dispute") {
+        setLocked((prev) => prev.filter((l) => l.orderId !== targetOrderId));
+        setInflight((prev) => prev.filter((l) => l.orderId !== targetOrderId));
+      } else {
+        setInflight((prev) =>
+          prev.map((o) =>
+            o.orderId === targetOrderId ? { ...o, status: "Disputed" } : o,
+          ),
+        );
+      }
+      setReclaimNote(ESCAPE_DONE[kind]);
     } catch (e) {
       const msg = String(e instanceof Error ? e.message : e);
-      // Already spent — reclaimed earlier or accepted at the wire.
+      // Already spent — settled, reclaimed earlier, or taken at the wire.
       if (/no order with id|ORDER_NOT_FOUND/i.test(msg)) {
         setLocked((prev) => prev.filter((l) => l.orderId !== targetOrderId));
+        setInflight((prev) => prev.filter((l) => l.orderId !== targetOrderId));
         setReclaimNote("That order was already settled.");
       } else setError(msg);
     } finally {
-      setReclaiming(false);
+      setEscaping(null);
     }
+  };
+  /** Kept for the existing call sites: cancelling an unaccepted order. */
+  const reclaim = (targetOrderId: string) => escape(targetOrderId, "cancel");
+
+  /**
+   * The merchant's bech32 address for this order.
+   *
+   * ConfirmAndRelease has to name an output address, and the datum carries
+   * only the merchant's key hash. The address is recorded when they accept,
+   * which can lag the on-chain Accepted state by a poll or two, so retry
+   * briefly rather than failing the user's first click.
+   *
+   * Handing it to the browser is safe: the validator checks the payout
+   * against the datum's key hash, so a wrong or tampered address fails
+   * validation instead of misdirecting the escrow. The SDK checks it too,
+   * to fail before the user is asked to sign.
+   */
+  const resolveMerchantAddress = async (targetOrderId: string): Promise<string> => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const r = await fetch(
+        `/api/orders/mine?address=${encodeURIComponent(conn?.address ?? "")}`,
+        { cache: "no-store" },
+      ).catch(() => null);
+      if (r?.ok) {
+        const { orders: mine } = (await r.json()) as {
+          orders: Array<{ orderId: string; merchantAddress?: string | null }>;
+        };
+        const found = mine.find((o) => o.orderId === targetOrderId);
+        if (found?.merchantAddress) return found.merchantAddress;
+      }
+      await new Promise((res) => setTimeout(res, 2_000));
+    }
+    throw new Error(
+      "Couldn't read the merchant's payout address yet. Wait a few seconds and tap confirm again.",
+    );
   };
 
   const startOver = () => {
@@ -516,7 +812,7 @@ function PayInner() {
   };
 
   const confirmReceived = async () => {
-    console.log("[markPaid] click received, orderId =", orderId, "conn =", conn);
+    console.log("[confirm] click received, orderId =", orderId, "conn =", conn);
     if (!orderId) {
       setError("No active order in this session. Reload and start a new order.");
       return;
@@ -532,13 +828,13 @@ function PayInner() {
     }).catch(() => {});
     try {
       const runOnce = async (api: Cip30Api): Promise<string> => {
-        console.log("[markPaid] building tx for order", orderId);
-        const { markPaid } = await import("@qrpay/sdk");
+        console.log("[confirm] building tx for order", orderId);
+        const { confirmAndRelease } = await import("@qrpay/sdk");
         const client = await buildClient(api, 8);
-        // The UI now shows this button from registry signals, possibly
-        // before the accept is in a block — the on-chain state must be
-        // Accepted before markPaid can build, and the coin snapshot
-        // must be re-taken after any wait.
+        // The UI shows this button from registry signals, possibly before
+        // the accept is in a block — the on-chain state must be Accepted
+        // (or Paid, if the merchant marked it first) before this can
+        // build, and the coin snapshot must be re-taken after any wait.
         const ord = await client.waitForStatus(orderId, ["Accepted", "Paid"], {
           timeoutMs: 90_000,
           intervalMs: 3_000,
@@ -546,9 +842,13 @@ function PayInner() {
         // Exclude coins the accept tx consumed (same wallet both roles)
         // — the address-coins endpoint can serve stale answers.
         await refreshWalletView(client.cfg.lucid, ord.utxo.txHash);
-        const prepared = await markPaid(client).prepare({ orderId, disputeWindowMin: 1 });
+        const merchantAddress = await resolveMerchantAddress(orderId);
+        const prepared = await confirmAndRelease(client).prepare({
+          orderId,
+          merchantAddress,
+        });
         if (prepared.isErr()) {
-          console.error("[markPaid] SDK error", prepared.error);
+          console.error("[confirm] SDK error", prepared.error);
           const inner =
             (prepared.error?.cause as { cause?: { cause?: { failure?: { cause?: string } } } })
               ?.cause?.cause?.failure?.cause ?? prepared.error?.message ?? "unknown";
@@ -556,14 +856,21 @@ function PayInner() {
         }
         // Sign through a revalidated handle — the long build may have
         // outlived the wallet extension's idle-killed service worker.
-        console.log("[markPaid] signing + submitting");
+        console.log("[confirm] signing + submitting");
         return await signAndSubmitPrepared(client, prepared.value, getApi);
       };
       const api = await getApi();
       if (!api) throw new Error("Wallet unavailable. Reconnect and try again.");
-      const net = await api.getNetworkId();
-      if (net !== 0)
-        throw new Error("Your wallet is on Mainnet. Switch to Preprod and retry.");
+      // Refuse early if the wallet is on a different chain than this
+      // deployment — otherwise it fails deep in tx building, unreadably.
+      const { network } = await fetchConfig();
+      const { networkId } = await import("@qrpay/sdk");
+      const want = networkId(network);
+      const got = await api.getNetworkId();
+      if (got !== want)
+        throw new Error(
+          `Your wallet is on ${got === 1 ? "Mainnet" : "a testnet"}, but this app is on ${network}. Switch networks and retry.`,
+        );
       const attempt = async (): Promise<string> => {
         const live = await getApi();
         if (!live) throw new Error("Wallet unavailable. Reconnect and try again.");
@@ -571,7 +878,7 @@ function PayInner() {
           return await withWalletKeepAlive(live, () => runOnce(live));
         } catch (e) {
           if (!isDeadChannelError(e)) throw e;
-          console.warn("[markPaid] wallet channel died mid-flow — refreshing handle, retrying once");
+          console.warn("[confirm] wallet channel died mid-flow — refreshing handle, retrying once");
           const fresh = await getApi({ fresh: true });
           if (!fresh) throw e;
           return await withWalletKeepAlive(fresh, () => runOnce(fresh));
@@ -582,28 +889,68 @@ function PayInner() {
           return await attempt();
         } catch (e) {
           if (!isStaleUtxoError(e)) throw e;
-          console.warn("[markPaid] built on stale UTxOs — waiting 30s for chain to settle, rebuilding");
+          console.warn("[confirm] built on stale UTxOs — waiting 30s for chain to settle, rebuilding");
           await new Promise((r) => setTimeout(r, 30_000));
           return await attempt();
         }
       });
-      console.log("[markPaid] tx", txHash);
-      // Record client-side tx hash on the server registry.
-      void fetch("/api/orders/mark-paid-tx", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ orderId, txHash }),
-      });
-      // Payment confirmed on-chain — bounce the buyer back to their
-      // wallet home. The merchant will auto-claim after the dispute
-      // window; there's nothing left for the buyer to do here.
+      console.log("[confirm] tx", txHash);
+
+      // Stamp the merchant's reputation. FIRE AND FORGET, deliberately:
+      // the order has settled on chain by now — the money has moved and
+      // nothing below can undo it — so a failure here must never surface
+      // as a failed payment. A missing attestation costs the merchant a
+      // slightly colder score; a scary error after a successful payment
+      // costs a user who thinks their money is gone.
+      void (async () => {
+        try {
+          const { stampReputation } = await import("../lib/reputation-publish");
+          const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
+          const addr = conn?.address;
+          const acceptedAt = acceptedAtRef.current;
+          // No measured accept time, no attestation. settleMs feeds the
+          // reputation score, and a fabricated zero would quietly make
+          // every unobserved trade look instant.
+          if (acceptedAt === null) {
+            console.warn("[confirm] no observed accept time — reputation not stamped");
+            return;
+          }
+          const merchantAddress = await resolveMerchantAddress(orderId);
+          if (!addr || !merchantAddress) return;
+          const r = await stampReputation(getApi, addr, {
+            orderId,
+            subject: paymentCredentialOf(merchantAddress).hash,
+            role: "merchant",
+            // Buyer-confirmed release: the trade completed.
+            outcome: "settled",
+            // `quoted` is what this order was actually placed with, so
+            // the attestation records the trade as it happened rather
+            // than as it would be re-quoted now.
+            settleMs: Date.now() - acceptedAt,
+            usdcAmount: quoted?.usdcUnits ?? 0n,
+            fiatCurrency: ccyCode,
+            raterRole: "buyer",
+            raterPkh: paymentCredentialOf(addr).hash,
+          });
+          console.log("[confirm] reputation stamped", r.txHash);
+        } catch (e) {
+          console.warn("[confirm] reputation not stamped:", e);
+        }
+      })();
+
+      // Nothing to record: the tag on this transaction already says it
+      // was the confirm-and-release for this order, so both screens read
+      // it off the chain on their next poll.
+      // Confirmed AND released in one tx — the merchant already has the
+      // stablecoin. Bounce the buyer back to their wallet home; there is
+      // nothing left for either side to do.
       // The buyer's part is done — clear the saved session BEFORE
       // navigating, or the next scan of this shop resurrects a
       // "confirming" zombie.
       if (typeof window !== "undefined") sessionStorage.removeItem(sessionKey);
       router.push(`/home?ccy=${ccyCode}&paid=${orderId}`);
     } catch (e) {
-      console.error("[markPaid] failed", e);
+      console.error("[confirm] failed", e);
       // Roll back the optimistic confirmation so the merchant's screen
       // isn't left claiming a confirmation that never landed.
       void fetch("/api/orders/mark-paid-tx", {
@@ -632,37 +979,90 @@ function PayInner() {
         {status === "review" && inflight.length > 0 && (
           <div className="mb-6 p-4 rounded border border-[color:var(--accent-strong)]">
             <div className="text-sm font-medium mb-1">Order in progress</div>
-            {inflight.map((o) => (
-              <div
-                key={o.orderId}
-                className="flex items-center justify-between gap-3 py-1.5"
-              >
-                <span className="text-sm text-[color:var(--text-muted)]">
-                  {ccy.symbol}
-                  {(Number(o.fiatAmount) / 100).toFixed(2)} —{" "}
-                  {o.status === "Paid"
-                    ? "confirmed, releasing soon"
-                    : o.merchantPaid
-                      ? "merchant says they paid you — confirm it"
-                      : o.status === "Accepted"
-                        ? "merchant accepted, paying you now"
-                        : "waiting for a merchant"}
-                </span>
-                <button
-                  onClick={() => resumeOrder(o)}
-                  className="btn btn-primary text-sm px-3 py-1.5 shrink-0"
-                >
-                  Resume
-                </button>
-              </div>
-            ))}
+            {inflight.map((o) => {
+              const frozen = o.status === "Disputed";
+              // A merchant who accepted and then did nothing: past the
+              // complete deadline the user takes their own funds back
+              // without needing the merchant to agree.
+              const canRefund =
+                !frozen &&
+                (o.status === "Accepted" || o.status === "Paid") &&
+                (o.completeDeadline ?? Infinity) < Date.now();
+              // Something is wrong and the user wants it frozen for an
+              // admin. Only meaningful while a merchant holds the order.
+              const canDispute =
+                !frozen && (o.status === "Accepted" || o.status === "Paid");
+              return (
+                <div key={o.orderId} className="py-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm text-[color:var(--text-muted)]">
+                      {ccy.symbol}
+                      {(Number(o.fiatAmount) / 100).toFixed(2)} —{" "}
+                      {frozen
+                        ? "disputed — frozen until the resolvers rule"
+                        : o.status === "Paid"
+                          ? "merchant says they paid you — confirm it"
+                          : o.merchantPaid
+                            ? "merchant says they paid you — confirm it"
+                            : o.status === "Accepted"
+                              ? "merchant accepted, paying you now"
+                              : "waiting for a merchant"}
+                    </span>
+                    {!frozen && (
+                      <button
+                        onClick={() => resumeOrder(o)}
+                        className="btn btn-primary text-sm px-3 py-1.5 shrink-0"
+                      >
+                        Resume
+                      </button>
+                    )}
+                  </div>
+                  {frozen && (
+                    <DisputeStatus
+                      o={o}
+                      address={conn?.address ?? null}
+                      getApi={getApi}
+                      onSettled={() =>
+                        setInflight((prev) => prev.filter((x) => x.orderId !== o.orderId))
+                      }
+                    />
+                  )}
+                  {(canDispute || canRefund) && (
+                    <div className="flex items-center gap-3 mt-1.5">
+                      {canRefund && (
+                        <button
+                          onClick={() => escape(o.orderId, "refund")}
+                          disabled={reclaiming}
+                          className="text-xs underline text-[color:var(--text-muted)] hover:text-[color:var(--text)] disabled:opacity-50"
+                        >
+                          {escaping === "refund"
+                            ? "Refunding…"
+                            : "Take my money back"}
+                        </button>
+                      )}
+                      {canDispute && (
+                        <button
+                          onClick={() => escape(o.orderId, "dispute")}
+                          disabled={reclaiming}
+                          className="text-xs underline text-[color:var(--warning)] hover:opacity-80 disabled:opacity-50"
+                        >
+                          {escaping === "dispute"
+                            ? "Freezing…"
+                            : "I never got the money"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
         {status === "review" && (locked.length > 0 || reclaimNote) && (
           <div className="mb-6 p-4 rounded border border-[color:var(--border)]">
             <div className="text-sm font-medium mb-1">
-              Locked tUSDM from earlier orders
+              Locked funds from earlier orders
             </div>
             {locked.map((l) => (
               <div
@@ -672,7 +1072,7 @@ function PayInner() {
                 <span className="text-sm text-[color:var(--text-muted)]">
                   {ccy.symbol}
                   {(Number(l.fiatAmount) / 100).toFixed(2)} (
-                  {(Number(l.usdcAmount) / 1_000_000).toFixed(3)} tUSDM) — no
+                  {(Number(l.usdcAmount) / 1_000_000).toFixed(3)} <CoinSymbol coin={l.stablecoin} />) — no
                   merchant accepted in time
                 </span>
                 <button
@@ -707,8 +1107,13 @@ function PayInner() {
             usdcAmt={usdcAmt}
             ccySymbol={ccy.symbol}
             balance={balance}
+            coins={coinBals}
+            payCoin={chosenCoin ? chosenCoin.policyId + chosenCoin.assetName : null}
+            onPickCoin={setPayCoin}
+            coinSym={coinSym}
             connected={!!conn}
             onPay={pay}
+            priceNote={priceNote}
           />
         ) : (
           <PayStatus
@@ -718,10 +1123,16 @@ function PayInner() {
             fiatAmt={fiatAmt}
             ccySymbol={ccy.symbol}
             usdcAmt={usdcAmt}
+            coinSym={coinSym}
             balance={balance}
             placeTx={placeTx}
             error={error}
             onConfirmReceived={confirmReceived}
+            onDispute={() => orderId && escape(orderId, "dispute")}
+            disputing={escaping === "dispute"}
+            needsAddress={!addressPushed && !!merchantPubkey}
+            pushingAddress={pushingAddress}
+            onSendAddress={sendAddress}
             onDone={() => router.push(`/home?ccy=${ccyCode}`)}
           />
         )}
@@ -739,10 +1150,17 @@ function Review(props: {
   usdcAmt: string;
   ccySymbol: string;
   balance: string | null;
+  /** Every accepted coin the wallet was read for, and the one chosen. */
+  coins: CoinBalance[] | null;
+  payCoin: string | null;
+  onPickCoin: (unit: string) => void;
+  coinSym: string;
   connected: boolean;
   onPay: () => void;
+  /** Where the spread came from, so the price is never unexplained. */
+  priceNote: string | null;
 }) {
-  const { payee, payeeAddr, amount, setAmount, fiatAmt, usdcAmt, ccySymbol, balance, connected, onPay } = props;
+  const { payee, payeeAddr, amount, setAmount, fiatAmt, usdcAmt, ccySymbol, balance, coins, payCoin, onPickCoin, coinSym, connected, onPay, priceNote } = props;
   const insufficient = balance != null && Number(usdcAmt) > Number(balance);
   return (
     <>
@@ -772,7 +1190,7 @@ function Review(props: {
         </div>
         <div className="mt-3 flex items-center justify-between text-xs font-mono">
           <span className="text-[color:var(--text-muted)]">
-            = {usdcAmt} tUSDM
+            = {usdcAmt} {coinSym}
           </span>
           {balance != null && (
             <span
@@ -786,6 +1204,37 @@ function Review(props: {
             </span>
           )}
         </div>
+        {priceNote && (
+          <div className="mt-1.5 text-xs text-[color:var(--text-muted)]">
+            {priceNote}
+          </div>
+        )}
+        {coins && coins.length > 1 && (
+          <div className="mt-3" role="radiogroup" aria-label="Pay with">
+            <div className="eyebrow mb-1.5">Pay with</div>
+            <div className="flex flex-wrap gap-2">
+              {coins.map((c) => {
+                const unit = c.policyId + c.assetName;
+                const on = unit === payCoin;
+                return (
+                  <button
+                    key={unit}
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => onPickCoin(unit)}
+                    className={`px-3 py-1.5 rounded-full border text-xs font-mono ${
+                      on
+                        ? "border-[color:var(--accent)] bg-[color:var(--accent-soft)] text-[color:var(--text)]"
+                        : "border-[color:var(--border)] text-[color:var(--text-muted)]"
+                    }`}
+                  >
+                    {c.symbol} · {formatUnits(c.units)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <button
@@ -796,7 +1245,7 @@ function Review(props: {
         {!connected
           ? "Connect wallet to pay"
           : insufficient
-            ? "Not enough tUSDM"
+            ? `Not enough ${coinSym}`
             : `Pay ${ccySymbol}${fiatAmt.toFixed(2)}`}
       </button>
     </>
@@ -810,11 +1259,19 @@ function PayStatus(props: {
   fiatAmt: number;
   ccySymbol: string;
   usdcAmt: string;
+  /** The coin this order locked. */
+  coinSym: string;
   balance: string | null;
   placeTx: string | null;
   error: string | null;
   onConfirmReceived: () => void;
+  onDispute: () => void;
   onDone: () => void;
+  /** Whether the shop's address still needs pushing on chain. */
+  needsAddress: boolean;
+  pushingAddress: boolean;
+  onSendAddress: () => void;
+  disputing: boolean;
 }) {
   const {
     status,
@@ -823,11 +1280,17 @@ function PayStatus(props: {
     fiatAmt,
     ccySymbol,
     usdcAmt,
+    coinSym,
     balance,
     placeTx,
     error,
     onConfirmReceived,
+    onDispute,
     onDone,
+    needsAddress,
+    pushingAddress,
+    onSendAddress,
+    disputing,
   } = props;
 
   const meta: {
@@ -837,7 +1300,7 @@ function PayStatus(props: {
   } = (() => {
     switch (status) {
       case "placing":
-        return { icon: <Spinner />, title: "Locking tUSDM", sub: "Signing on Cardano…" };
+        return { icon: <Spinner />, title: `Locking ${coinSym}`, sub: "Signing on Cardano…" };
       case "placed":
         return {
           icon: <Spinner />,
@@ -848,7 +1311,9 @@ function PayStatus(props: {
         return {
           icon: <Spinner />,
           title: "Merchant accepted",
-          sub: `Paying ${ccySymbol}${fiatAmt.toFixed(2)} to ${payee} from their bank now.`,
+          sub: needsAddress
+            ? `Send them the shop's QR and they'll pay ${ccySymbol}${fiatAmt.toFixed(2)} to ${payee}.`
+            : `Paying ${ccySymbol}${fiatAmt.toFixed(2)} to ${payee} from their bank now.`,
         };
       case "merchant_paid":
         return {
@@ -861,19 +1326,19 @@ function PayStatus(props: {
       case "paid":
         return {
           icon: <Hourglass />,
-          title: "Confirmed",
-          sub: "tUSDM releases to the merchant automatically after the 1-minute dispute window.",
+          title: "Merchant says they paid",
+          sub: `You have a dispute window to say otherwise. Leave it to run out and the merchant claims the ${coinSym}.`,
         };
       case "completed":
-        return { icon: <Check />, title: "Payment complete", sub: "tUSDM released to the merchant." };
+        return { icon: <Check />, title: "Payment complete", sub: `${coinSym} released to the merchant.` };
       case "expired":
         return {
           icon: <Warn />,
           title: "No merchant picked this up",
-          sub: "The 10-minute accept window passed. Your tUSDM is still locked in escrow — reclaim it below, then try again.",
+          sub: `The 10-minute accept window passed. Your ${coinSym} is still locked in escrow — reclaim it below, then try again.`,
         };
       case "reclaimed":
-        return { icon: <Check />, title: "tUSDM reclaimed", sub: "Funds are back in your wallet." };
+        return { icon: <Check />, title: `${coinSym} reclaimed`, sub: "Funds are back in your wallet." };
       case "error":
         return { icon: <Warn />, title: "Something went wrong", sub: error ?? "" };
       default:
@@ -893,12 +1358,12 @@ function PayStatus(props: {
             {fiatAmt.toFixed(2)}
           </span>
           <span className="font-mono text-sm text-[color:var(--text-muted)]">
-            {usdcAmt} tUSDM
+            {usdcAmt} {coinSym}
           </span>
         </div>
         {balance != null && (
           <div className="mt-1 font-mono text-xs text-[color:var(--text-faint)]">
-            balance {balance} tUSDM
+            balance {balance} {coinSym}
           </div>
         )}
       </div>
@@ -916,6 +1381,26 @@ function PayStatus(props: {
       {error && (
         <div className="mb-4 p-3 rounded border border-[color:var(--warning)] bg-[color:var(--warning)]/10 text-sm text-[color:var(--warning)] break-all">
           {error}
+        </div>
+      )}
+
+      {status === "accepted" && needsAddress && (
+        <div className="mb-4 p-3 rounded border border-[color:var(--border)]">
+          <div className="text-sm font-medium mb-1">
+            Send the shop&rsquo;s QR to the merchant
+          </div>
+          <div className="text-sm text-[color:var(--text-muted)] mb-3">
+            Encrypted to the merchant&rsquo;s key so only they can read it.
+            They can&rsquo;t pay the shop until you send it.
+          </div>
+          <button
+            type="button"
+            onClick={onSendAddress}
+            disabled={pushingAddress}
+            className="btn btn-primary py-3 text-sm w-full disabled:opacity-50"
+          >
+            {pushingAddress ? "Sending…" : "Send it securely"}
+          </button>
         </div>
       )}
 
@@ -939,8 +1424,13 @@ function PayStatus(props: {
           >
             Yes, received
           </button>
-          <button className="btn btn-ghost py-4 text-base text-sm" disabled>
-            No, dispute (soon)
+          <button
+            type="button"
+            onClick={onDispute}
+            disabled={disputing}
+            className="btn btn-ghost py-4 text-base text-sm disabled:opacity-50"
+          >
+            {disputing ? "Freezing the escrow…" : "No — I never got the money"}
           </button>
         </div>
       )}
@@ -954,7 +1444,7 @@ function PayStatus(props: {
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-mono text-[color:var(--text-muted)]">
         {placeTx && (
           <a
-            href={SCAN_URL + placeTx}
+            href={scanTxUrl(placeTx) ?? undefined}
             target="_blank"
             rel="noopener"
             className="hover:text-[color:var(--accent-strong)]"

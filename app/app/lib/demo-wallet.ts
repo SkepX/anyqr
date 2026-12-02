@@ -1,0 +1,172 @@
+"use client";
+import { parseNetwork } from "@qrpay/sdk";
+
+/**
+ * A wallet built into the page, for demos and for testing.
+ *
+ * Connecting a real Cardano wallet is the steepest part of trying anyqr:
+ * install an extension, create a wallet, write down a recovery phrase,
+ * switch it to a test network — the step everyone misses — then visit two
+ * faucets. Twenty minutes before anyone sees a single screen, and most of
+ * it is nothing to do with what we are asking them to evaluate.
+ *
+ * This registers a wallet in `window.cardano` from a seed phrase, so the
+ * app discovers it exactly as it discovers Lace. Everything downstream is
+ * real: real transactions, real signatures, the real chain. The only
+ * difference is where the key comes from.
+ *
+ * THREE GATES, because a seed phrase in a client bundle is readable by
+ * anyone who loads the page:
+ *
+ *   1. off unless NEXT_PUBLIC_DEMO_WALLET is "true";
+ *   2. refuses outright on Mainnet, whatever the flag says;
+ *   3. refuses a seed that is not plainly a test seed.
+ *
+ * The wallet it holds is a shared demo wallet with play money in it.
+ * Treat it as public, because it is: anyone with the URL can spend it.
+ * Never put a seed here that holds anything you would miss.
+ */
+export interface DemoWalletEntry {
+  key: string;
+  name: string;
+  seed: string;
+}
+
+const FLAG = process.env.NEXT_PUBLIC_DEMO_WALLET === "true";
+
+/** The seeds configured, buyer first. */
+function configured(): DemoWalletEntry[] {
+  const out: DemoWalletEntry[] = [];
+  const buyer = process.env.NEXT_PUBLIC_DEMO_SEED_BUYER?.trim();
+  const merchant = process.env.NEXT_PUBLIC_DEMO_SEED_MERCHANT?.trim();
+  if (buyer) out.push({ key: "demobuyer", name: "demo buyer", seed: buyer });
+  if (merchant)
+    out.push({ key: "demomerchant", name: "demo merchant", seed: merchant });
+  return out;
+}
+
+export function demoWalletsAvailable(): boolean {
+  return FLAG && configured().length > 0;
+}
+
+/**
+ * A 1x1 transparent PNG. CIP-30 wants an icon and the chooser renders
+ * whatever it gets; a blank one keeps the demo entries visually distinct
+ * from the real wallets without shipping artwork.
+ */
+const BLANK_ICON =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+let installed = false;
+
+/**
+ * Register the demo wallets on `window.cardano`.
+ *
+ * Idempotent, and silent when the gates are not met — a page that quietly
+ * has no demo wallet is the correct outcome everywhere except a demo.
+ */
+export async function installDemoWallets(): Promise<void> {
+  if (installed || !FLAG || typeof window === "undefined") return;
+
+  const network = parseNetwork(process.env.NEXT_PUBLIC_CARDANO_NETWORK);
+  if (network === "Mainnet") {
+    // Not a warning, a refusal. A seed in a client bundle is public, and
+    // on mainnet that is somebody's money.
+    console.error(
+      "[demo wallet] refusing to install on Mainnet: the seed is readable " +
+        "by anyone who loads this page",
+    );
+    return;
+  }
+
+  const entries = configured();
+  if (entries.length === 0) return;
+
+  const { Lucid, Blockfrost, blockfrostUrl } = await (async () => {
+    const lucid = await import("@lucid-evolution/lucid");
+    const sdk = await import("@qrpay/sdk");
+    return { ...lucid, blockfrostUrl: sdk.blockfrostUrl };
+  })();
+
+  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
+  if (!key) {
+    console.error("[demo wallet] NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
+    return;
+  }
+
+  const cardano = ((window as unknown as Record<string, unknown>).cardano ??=
+    {}) as Record<string, unknown>;
+
+  for (const entry of entries) {
+    const api = async () => {
+      const lucid = await Lucid(
+        new Blockfrost(blockfrostUrl(network), key),
+        network,
+      );
+      lucid.selectWallet.fromSeed(entry.seed);
+      const address = await lucid.wallet().address();
+      let balance: { at: number; value: string } | null = null;
+
+      return {
+        // The seed travels on the api object so `buildClient` can hand it
+        // to Lucid directly rather than driving this shim through the
+        // whole CIP-30 surface. Everything Lucid needs — coin selection,
+        // collateral, signing — it then does natively.
+        __demoSeed: entry.seed,
+        getUsedAddresses: async () => [address],
+        getUnusedAddresses: async () => [],
+        getChangeAddress: async () => address,
+        // Always a testnet: the Mainnet guard above returned before here.
+        getNetworkId: async () => 0,
+        // Cached. The pages poll every few seconds, and a real wallet
+        // answers this from state it already holds — going to Blockfrost
+        // each time piles up in-flight requests until the tab stops
+        // responding, which looks like the app hanging rather than the
+        // wallet behind it.
+        getBalance: async () => {
+          const now = Date.now();
+          if (balance && now - balance.at < 20_000) return balance.value;
+          const utxos = await lucid.wallet().getUtxos();
+          let lovelace = 0n;
+          for (const u of utxos) lovelace += u.assets.lovelace ?? 0n;
+          balance = { at: now, value: lovelace.toString() };
+          return balance.value;
+        },
+        getUtxos: async () => [],
+        getCollateral: async () => [],
+        signTx: async (tx: string) => {
+          const signed = await lucid.fromTx(tx).sign.withWallet().complete();
+          // CIP-30 returns the WITNESS SET, not the signed transaction.
+          // Returning the whole transaction looks plausible and fails
+          // downstream with "TransactionWitnessSet::from_bytes ...
+          // expected 'Map' received 'Array'", which says nothing about
+          // what is actually wrong.
+          const { CML } = await import("@lucid-evolution/lucid");
+          return CML.Transaction.from_cbor_hex(signed.toCBOR())
+            .witness_set()
+            .to_cbor_hex();
+        },
+        submitTx: async (tx: string) => await lucid.wallet().submitTx(tx),
+        signData: async (_addr: string, payload: string) => {
+          const signed = await lucid
+            .wallet()
+            .signMessage(address, payload);
+          return signed as { signature: string; key: string };
+        },
+      };
+    };
+
+    cardano[entry.key] = {
+      name: entry.name,
+      icon: BLANK_ICON,
+      apiVersion: "0.1.0",
+      isEnabled: async () => true,
+      enable: api,
+    };
+  }
+
+  installed = true;
+  console.info(
+    `[demo wallet] installed ${entries.map((e) => e.name).join(", ")} on ${network}`,
+  );
+}

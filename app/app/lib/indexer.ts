@@ -1,0 +1,167 @@
+import "server-only";
+import {
+  aggregate,
+  assessEpochs,
+  type Adoption,
+  type CountableTx,
+  type FloorSchedule,
+  type FlowStep,
+  type Integration,
+} from "@qrpay/sdk";
+import { identityTxs, pkhOf, taggedTxs } from "./chain";
+import { footprint, ownWallets } from "./footprint";
+import { network } from "./server";
+
+/**
+ * The public indexer behind the adoption dashboard.
+ *
+ * WHAT IT COUNTS. Transactions at the declared escrow address, plus
+ * identity attestations, both identified by the CIP-20 message tag. The tag
+ * is what makes this possible at all: before it, a script spend said
+ * nothing about which step of the flow it was, and identity anchors could
+ * not be told apart from any other metadata transaction.
+ *
+ * WHAT IT EXCLUDES, and why that matters more than what it includes:
+ *
+ *   - transactions signed or paid by a wallet we control. Those are own
+ *     wallets under the Standard and never count. We exclude them here
+ *     rather than hope nobody checks.
+ *   - the relayer. There is no longer one, but the exclusion is by address
+ *     list, so reintroducing one would not silently start counting.
+ *
+ * Counts are grouped by epoch, because that is the unit the per-epoch
+ * floors are measured in, and distinct external wallets are tracked per
+ * integration, because the minimums apply to each separately.
+ *
+ * This reads Blockfrost directly rather than through Lucid: it needs tx
+ * metadata, fees and epochs, none of which the wallet-shaped API exposes.
+ */
+
+/**
+ * The floored measurement window Catalyst confirmed in writing: a
+ * one-epoch entry ramp after M1 delivery, then thirteen floored epochs with
+ * the floors stepping up partway.
+ *
+ * Overridable because the exact epochs are fixed on the day M1 is
+ * delivered, and hardcoding a guess would quietly assess against the wrong
+ * window.
+ */
+export function floorSchedule(): FloorSchedule[] {
+  const first = Number(process.env.ANYQR_FIRST_FLOORED_EPOCH ?? 675);
+  return [
+    { from: first, to: first + 6, stablecoinAda: 37, identityAda: 12 },
+    { from: first + 7, to: first + 12, stablecoinAda: 74, identityAda: 24 },
+  ];
+}
+
+export interface IndexedTx {
+  txHash: string;
+  epoch: number;
+  blockTime: number;
+  /** Fee in lovelace, as the chain charged it. */
+  feeLovelace: string;
+  step: FlowStep | null;
+  orderId: string | null;
+  integration: Integration;
+  /** Addresses that funded the transaction — its payers. */
+  payers: string[];
+  /** True when a wallet we control paid: excluded from every count. */
+  ownWallet: boolean;
+}
+
+export interface IndexerResult {
+  network: string;
+  footprint: ReturnType<typeof footprint>;
+  generatedAt: number;
+  totals: Adoption["totals"];
+  epochs: Adoption["epochs"];
+  /** Excluded because a wallet we control paid. */
+  excludedOwnWalletTxs: number;
+  /** Each floored epoch scored against its floor. */
+  assessment: ReturnType<typeof assessEpochs>;
+  transactions: IndexedTx[];
+  /**
+   * Identity anchors that exist but do not qualify, with why.
+   *
+   * Surfaced rather than dropped: knowing how many anchors fail
+   * conformance is the difference between a measurement and a guess. The
+   * earlier `X`-prefixed anchors land here.
+   */
+  nonConformantAnchors: Array<{ txHash: string; problems: string[] }>;
+  /** Set when the chain could not be read in full. */
+  warning?: string;
+}
+
+/**
+ * Index the declared footprint.
+ *
+ * `max` bounds the scan: Blockfrost is paginated and rate limited, and an
+ * unbounded walk would make the dashboard's first paint depend on the
+ * entire history of the address.
+ */
+export async function indexFootprint(max = 300): Promise<IndexerResult> {
+  const fp = footprint();
+
+  // Own wallets are compared by payment key hash, not by address string: a
+  // wallet can present several addresses for the same key.
+  const ownPkhs = new Set(
+    ownWallets()
+      .map(pkhOf)
+      .filter((h): h is string => h !== null),
+  );
+
+  // Two sources, because the two integrations live in different places: the
+  // escrow transactions are at the script address, and identity anchors are
+  // self-payments at the anchorer's own address, found by metadata label.
+  const [tagged, identity] = await Promise.all([
+    // The adoption report is per epoch, so this one pays for the
+    // extra lookup the order board skips.
+    taggedTxs(fp.escrow.address, max, { withEpoch: true }),
+    identityTxs(max),
+  ]);
+  const all = [...tagged, ...identity.counted];
+  const warning =
+    all.length === 0
+      ? "no tagged transactions found for the declared footprint"
+      : undefined;
+
+  const transactions: IndexedTx[] = all.map((t) => ({
+    txHash: t.txHash,
+    epoch: t.epoch,
+    blockTime: t.blockTime,
+    feeLovelace: t.feeLovelace,
+    step: t.step,
+    orderId: t.orderId,
+    integration: (t.identity ? "identity" : "stablecoins") as Integration,
+    payers: t.payers,
+    ownWallet: t.payers.some((a) => {
+      const h = pkhOf(a);
+      return h !== null && ownPkhs.has(h);
+    }),
+  }));
+
+  // The arithmetic lives in the SDK, tested in isolation: this is the
+  // number a payout is assessed on, and it should not be entangled with
+  // the chain reader.
+  const countable: CountableTx[] = transactions.map((t) => ({
+    txHash: t.txHash,
+    epoch: t.epoch,
+    feeLovelace: t.feeLovelace,
+    integration: t.integration,
+    payerPkhs: t.payers.map(pkhOf).filter((h): h is string => h !== null),
+  }));
+  const adoption = aggregate(countable, ownPkhs);
+
+  return {
+    network: network(),
+    footprint: fp,
+    generatedAt: Date.now(),
+    totals: adoption.totals,
+    epochs: adoption.epochs,
+    excludedOwnWalletTxs: adoption.excludedOwnWalletTxs,
+    assessment: assessEpochs(adoption.epochs, floorSchedule()),
+    transactions,
+    nonConformantAnchors: identity.nonConformant,
+    warning,
+  };
+}

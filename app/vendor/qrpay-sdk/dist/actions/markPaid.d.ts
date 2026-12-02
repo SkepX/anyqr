@@ -2,8 +2,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 declare const Params: z.ZodObject<{
     orderId: z.ZodString;
-    /** Minutes of dispute window before merchant can complete. 10–30 accepted
-     *  on-chain; default 15. */
+    /** Minutes of dispute window. The validator enforces 15 to 1440. */
     disputeWindowMin: z.ZodDefault<z.ZodNumber>;
 }, "strip", z.ZodTypeAny, {
     orderId: string;

@@ -1,11 +1,14 @@
 "use client";
 import Link from "next/link";
+import { coinBalances, fetchConfig, formatUnits, scanTxUrl, type CoinBalance } from "../lib/client-sdk";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { COUNTRIES } from "../lib/countries";
 import { WalletButton } from "../components/WalletButton";
+import { CoinSymbol, Stable, StableList, TestnetPill } from "../components/Symbols";
 import { RoleGuard } from "../components/RoleGuard";
 import { useWalletConnect } from "../lib/wallet";
+import { IdentityCard } from "../components/IdentityCard";
 
 function HomeInner() {
   const params = useSearchParams();
@@ -13,6 +16,8 @@ function HomeInner() {
   const ccy = COUNTRIES.find((c) => c.code === ccyCode) ?? COUNTRIES[0];
   const { conn } = useWalletConnect();
   const [tusdc, setTusdc] = useState<string | null>(null);
+  // Per coin, for the breakdown under the total.
+  const [coinBals, setCoinBals] = useState<CoinBalance[] | null>(null);
   const rate = 97.65;
 
   // Only fetch balance when a CIP-30 wallet is connected. Reads the
@@ -23,26 +28,14 @@ function HomeInner() {
       return;
     }
     let live = true;
-    const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-    const unit =
-      process.env.NEXT_PUBLIC_TUSDC_POLICY_ID! +
-      process.env.NEXT_PUBLIC_TUSDC_ASSET_NAME!;
+    // Every coin the escrow accepts, read on the configured chain — see
+    // coinBalances.
     const tick = () =>
-      fetch(
-        `https://cardano-preprod.blockfrost.io/api/v0/addresses/${conn.address}`,
-        { headers: { project_id: key ?? "" } },
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!live || !d?.amount) return;
-          const asset = d.amount.find(
-            (a: { unit: string; quantity: string }) => a.unit === unit,
-          );
-          setTusdc(
-            asset
-              ? (Number(asset.quantity) / 1_000_000).toFixed(3)
-              : "0.000",
-          );
+      coinBalances(conn.address)
+        .then((bs) => {
+          if (!live || !bs) return;
+          setCoinBals(bs);
+          setTusdc(formatUnits(bs.reduce((a, b) => a + b.units, BigInt(0))));
         })
         .catch(() => {});
     tick();
@@ -81,7 +74,7 @@ function HomeInner() {
             </NavTab>
             <NavTab href={`/scan?ccy=${ccy.code}`}>Scan</NavTab>
           </nav>
-          <span className="pill hidden sm:inline-flex">preprod</span>
+          <TestnetPill className="hidden sm:inline-flex" />
         </div>
         <WalletButton />
       </header>
@@ -97,9 +90,14 @@ function HomeInner() {
                   {tusdc ?? "…"}
                 </span>
                 <span className="text-lg text-[color:var(--text-muted)]">
-                  tUSDM
+                  {coinBals && coinBals.length > 1 ? "in stablecoins" : <Stable />}
                 </span>
               </div>
+              {coinBals && coinBals.length > 1 && (
+                <div className="mt-1 text-xs font-mono text-[color:var(--text-muted)]">
+                  {coinBals.map((c) => `${c.symbol} ${formatUnits(c.units)}`).join(" · ")}
+                </div>
+              )}
               <div className="mt-2 text-sm font-mono text-[color:var(--text-muted)]">
                 ≈ {ccy.symbol}
                 {inrValue}
@@ -112,7 +110,7 @@ function HomeInner() {
           ) : (
             <div>
               <div className="display text-4xl text-[color:var(--text-faint)] leading-none mb-3">
-                tUSDM
+                <Stable />
               </div>
               <div className="text-sm text-[color:var(--text-muted)]">
                 Connect a Cardano wallet to see your balance.
@@ -130,7 +128,7 @@ function HomeInner() {
             <div>
               <div className="display text-2xl leading-tight">Scan any QR</div>
               <div className="text-xs text-[color:var(--text-muted)] mt-1">
-                Pay in local cash from your tUSDM
+                Pay in local cash from your <StableList />
               </div>
             </div>
             <div className="shrink-0 w-14 h-14 border border-[color:var(--border)] rounded flex items-center justify-center bg-[color:var(--accent)] group-hover:bg-[color:var(--accent-hover)] transition-colors">
@@ -140,6 +138,8 @@ function HomeInner() {
         </Link>
 
         <div className="mb-10" />
+
+        <IdentityCard />
 
         {/* Recent (only heading if empty; no dashed box) */}
         <div className="eyebrow mb-3">Recent</div>
@@ -172,7 +172,6 @@ function NavTab({
   );
 }
 
-const SCAN_URL = "https://preprod.cardanoscan.io/transaction/";
 
 type RecentOrder = {
   orderId: string;
@@ -180,6 +179,8 @@ type RecentOrder = {
   fiatAmount: string;
   fiatCurrency: string;
   usdcAmount: string;
+  /** The coin it locked; absent for a settled order whose datum is gone. */
+  stablecoin?: { policyId: string; assetName: string };
   paymentAddress: string | null;
   payeeName: string | null;
   placedAt: number | null;
@@ -287,7 +288,7 @@ function RecentOrders({
                 })().map((x) => (
                     <a
                       key={x.tag}
-                      href={SCAN_URL + x.hash}
+                      href={scanTxUrl(x.hash) ?? undefined}
                       target="_blank"
                       rel="noopener"
                       title={x.hash!}
@@ -304,7 +305,7 @@ function RecentOrders({
                 {fiat}
               </div>
               <div className="text-xs text-[color:var(--text-muted)]">
-                {usdc} tUSDM
+                {usdc} <CoinSymbol coin={o.stablecoin} />
               </div>
             </div>
           </li>

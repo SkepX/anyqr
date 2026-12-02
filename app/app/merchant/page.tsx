@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import Link from "next/link";
 import { WalletButton } from "../components/WalletButton";
+import { CoinSymbol, Stable, StableList, TestnetPill } from "../components/Symbols";
 import { RoleGuard } from "../components/RoleGuard";
 import {
   buildClient,
@@ -10,6 +11,12 @@ import {
   refreshWalletView,
   signAndSubmitPrepared,
   withTxLock,
+  bfBase,
+  fetchConfig,
+  scanTxUrl,
+  coinBalances,
+  formatUnits,
+  type CoinBalance,
 } from "../lib/client-sdk";
 import {
   isDeadChannelError,
@@ -18,9 +25,23 @@ import {
   type Cip30Api,
 } from "../lib/wallet";
 import type { WireOrder } from "../lib/wire";
+import {
+  deskReady,
+  eciesKeys,
+  ensureEciesKeys,
+  maxOrderUsdc,
+} from "../lib/identity";
+import { keriConfig, walletAid } from "../lib/keri";
+import { DeskSetup } from "../components/DeskSetup";
+import { DisputeProof } from "../components/DisputeProof";
+import { QuoteBoard } from "../components/QuoteBoard";
+import { QuoteDesk } from "../components/QuoteDesk";
 
-const SCAN_URL = "https://preprod.cardanoscan.io/transaction/";
 const FAIR_RATE_INR_PER_USDC = 97.65; // "fair" reference rate
+
+/** The merchant-signed actions. Tracked per order so a control only ever
+ *  reports its own action — see the `busy` state below. */
+type ActKind = "accept" | "complete" | "dispute";
 
 /** Small test orders earn fractions of a cent — a fixed 2-decimal
  *  display floors them to $0.00 and reads as "not working". Show up
@@ -72,6 +93,21 @@ function mergeMeta(o: WireOrder): WireOrder {
   return { ...o, ...next };
 }
 
+/**
+ * Another desk's accept reached a block first.
+ *
+ * Its own type because this is not a failure: the order is gone, nothing
+ * is wrong with this desk, and nothing needs retrying. Carrying it as a
+ * generic error is what produced a thirty-second wait and a node message
+ * no merchant could read.
+ */
+class OrderTakenError extends Error {
+  constructor() {
+    super("another desk accepted this order first");
+    this.name = "OrderTakenError";
+  }
+}
+
 export default function MerchantPage() {
   return (
     <RoleGuard expects="merchant" connectPrompt={<MerchantOnboarding />}>
@@ -83,14 +119,54 @@ export default function MerchantPage() {
 function MerchantInner() {
   const { conn, getApi } = useWalletConnect();
   const [merchantPkh, setMerchantPkh] = useState<string | null>(null);
+  /** Whether the board we are looking at was filtered to this desk. */
+  const [routed, setRouted] = useState(false);
+  /** How many other desks were watching when the board last answered. */
+  const [contention, setContention] = useState(0);
+  /** Orders another desk won while this one was reaching for them. */
+  const [taken, setTaken] = useState<Record<string, boolean>>({});
+  /** Age of the board when a chain read failed and we served the last good one. */
+  const [staleMs, setStaleMs] = useState(0);
+  /** Which order is waiting on a second tap to confirm a dispute. */
+  const [confirmDispute, setConfirmDispute] = useState<string | null>(null);
+
+  /**
+   * Raising a dispute freezes the escrow and puts a human in the loop, so
+   * it asks once. A merchant who meant to tap "I've paid" and hit this
+   * instead should not find the trade frozen.
+   */
+  const escalate = (o: WireOrder) => {
+    if (confirmDispute !== o.orderId) {
+      setConfirmDispute(o.orderId);
+      return;
+    }
+    setConfirmDispute(null);
+    void act("dispute", o);
+  };
   const [balance, setBalance] = useState<string | null>(null);
+  const [coinBals, setCoinBals] = useState<CoinBalance[] | null>(null);
   const [orders, setOrders] = useState<WireOrder[]>([]);
-  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  /**
+   * Which action is in flight per order — not merely that one is.
+   *
+   * This was a boolean, and every button on the row read it. So while an
+   * order was quietly auto-releasing, its dispute button rendered
+   * "Freezing…" and told the merchant their escrow was being frozen when
+   * nothing of the sort was happening. A control must never narrate an
+   * action other than its own.
+   */
+  const [busy, setBusy] = useState<Record<string, ActKind | undefined>>({});
   const [error, setError] = useState<string | null>(null);
   // True while a tx sits in the wallet waiting for the user's signature —
   // Lace doesn't always auto-open its confirmation window, so we surface
   // a hint telling the merchant where to find the pending request.
   const [awaitingSignature, setAwaitingSignature] = useState(false);
+  // Open on arrival when the desk has not been set up, so a new merchant
+  // lands on the thing they have to do rather than an empty order board.
+  const [deskSetupOpen, setDeskSetupOpen] = useState(false);
+  useEffect(() => {
+    setDeskSetupOpen(!deskReady());
+  }, []);
   const [pendingAccepts, setPendingAccepts] = useState<Record<string, WireOrder>>({});
   const emptyStreak = useRef(0);
   const mountId = useRef(Math.random().toString(36).slice(2, 7));
@@ -118,22 +194,14 @@ function MerchantInner() {
       return;
     }
     let live = true;
-    const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-    const unit =
-      process.env.NEXT_PUBLIC_TUSDC_POLICY_ID! +
-      process.env.NEXT_PUBLIC_TUSDC_ASSET_NAME!;
+    // Every coin the escrow accepts, read on the configured chain — see
+    // coinBalances.
     const tick = () =>
-      fetch(
-        `https://cardano-preprod.blockfrost.io/api/v0/addresses/${conn.address}`,
-        { headers: { project_id: key ?? "" } },
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!live || !d?.amount) return;
-          const asset = d.amount.find(
-            (a: { unit: string; quantity: string }) => a.unit === unit,
-          );
-          setBalance(asset ? (Number(asset.quantity) / 1_000_000).toFixed(3) : "0.000");
+      coinBalances(conn.address)
+        .then((bs) => {
+          if (!live || !bs) return;
+          setCoinBals(bs);
+          setBalance(formatUnits(bs.reduce((a, b) => a + b.units, BigInt(0))));
         })
         .catch(() => {});
     tick();
@@ -147,9 +215,24 @@ function MerchantInner() {
   const load = useCallback(async () => {
     let next: WireOrder[];
     try {
-      const res = await fetch("/api/orders/list", { cache: "no-store" });
+      // Identify the desk so the board can be routed by reputation. The
+      // key hash is public — it is on every transaction this wallet has
+      // ever signed — so sending it reveals nothing, and omitting it just
+      // declines the routing.
+      const url = merchantPkh
+        ? `/api/orders/list?pkh=${encodeURIComponent(merchantPkh)}`
+        : "/api/orders/list";
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return;
-      const j = (await res.json()) as { orders: WireOrder[] };
+      const j = (await res.json()) as {
+        orders: WireOrder[];
+        routed?: boolean;
+        contention?: number;
+        staleMs?: number;
+      };
+      setRouted(j.routed === true);
+      setContention(j.contention ?? 0);
+      setStaleMs(j.staleMs ?? 0);
       next = j.orders.map(mergeMeta);
     } catch {
       return;
@@ -174,7 +257,7 @@ function MerchantInner() {
       }
       return next;
     });
-  }, []);
+  }, [merchantPkh]);
 
   useEffect(() => {
     let stop = false;
@@ -198,7 +281,7 @@ function MerchantInner() {
   // merchant — the next poll will retry via `mine()` if the order still
   // sits past its deadline.
   const act = async (
-    kind: "accept" | "complete",
+    kind: ActKind,
     order: WireOrder,
     silent = false,
   ) => {
@@ -216,9 +299,27 @@ function MerchantInner() {
         );
       return;
     }
-    setBusy((b) => ({ ...b, [order.orderId]: true }));
+    setBusy((b) => ({ ...b, [order.orderId]: kind }));
     if (!silent) setError(null);
     if (kind === "accept") {
+      // Claim it before the wallet even opens. If another desk got there
+      // first, say so now — the alternative is letting them sign, wait,
+      // and be handed a rejected transaction they cannot interpret.
+      try {
+        const res = await fetch("/api/orders/claim", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ orderId: order.orderId, pkh: merchantPkh }),
+        });
+        if (res.status === 409) {
+          setTaken((t) => ({ ...t, [order.orderId]: true }));
+          setBusy((b) => ({ ...b, [order.orderId]: undefined }));
+          return;
+        }
+      } catch {
+        // The claim is a courtesy; if it cannot be reached, carry on and
+        // let the chain decide as it always did.
+      }
       setPendingAccepts((p) => ({
         ...p,
         [order.orderId]: { ...order, status: "Accepted" },
@@ -232,11 +333,20 @@ function MerchantInner() {
         const client = await buildClient(api, 8);
         console.log(`[merchant] act:${kind} client built in ${Math.round(performance.now() - t1)}ms`);
         if (kind === "accept") {
-          const randomBytes = new Uint8Array(64);
-          crypto.getRandomValues(randomBytes);
-          const merchantPublicKey = [...randomBytes]
-            .map((b) => b.toString(16).padStart(2, "0"))
-            .join("");
+          // This used to publish 64 random bytes. The field is meant to be
+          // the secp256k1 key a buyer encrypts the shop's QR to, so noise
+          // here meant nothing could ever be encrypted to us — which is
+          // why the address travelled in clear text instead.
+          // Derive it from the wallet if this desk has none — a merchant
+          // who accepts before anchoring should not dead-end here, and a
+          // derived key is the same one they would have anchored.
+          const ecies =
+            eciesKeys() ?? (await ensureEciesKeys(api, conn!.address));
+          if (!ecies)
+            throw new Error(
+              "Could not derive an encryption key from this wallet. Accepting orders needs one.",
+            );
+          const merchantPublicKey = ecies.publicKeyHex;
           const { acceptOrder } = await import("@qrpay/sdk");
           if (order.pending) {
             // Registry-only row — the place tx hasn't been indexed yet.
@@ -254,9 +364,28 @@ function MerchantInner() {
           await refreshWalletView(client.cfg.lucid, order.txHash);
           console.log(`[merchant] act:accept building tx`);
           const t2 = performance.now();
+          // The order names the merchant's SIGNIFY AID — the identity
+          // whose witnessed key event log carries their anchor, quotes and
+          // the attestations rating them. This used to be a key generated
+          // on the device: a B-prefix AID with no event log, so the order
+          // pointed at an identity with no history and could never count
+          // as identity use.
+          if (!keriConfig())
+            throw new Error(
+              "Identity isn't configured on this server (NEXT_PUBLIC_KERIA_URL). Orders must name a KERI identity — locally, run pnpm keria:up.",
+            );
+          const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
+          const merchantAid = await walletAid(
+            api,
+            conn!.address,
+            "merchant",
+            paymentCredentialOf(conn!.address).hash,
+          );
           const prepared = await acceptOrder(client).prepare({
             orderId: order.orderId,
             merchantPublicKey,
+            merchantAid,
+            maxOrderUsdc: maxOrderUsdc(),
           });
           console.log(`[merchant] act:accept build done in ${Math.round(performance.now() - t2)}ms`, prepared.isOk() ? "OK" : "ERR");
           if (prepared.isErr()) throw new Error(extractErr(prepared.error));
@@ -269,6 +398,19 @@ function MerchantInner() {
           const txHash = await signAndSubmitPrepared(client, prepared.value, getApi);
           console.log(`[merchant] act:accept submitted`);
           return txHash;
+        }
+        if (kind === "dispute") {
+          // The merchant has sent the fiat and the buyer is not confirming.
+          // Freezing the escrow stops the buyer refunding themselves after
+          // the complete deadline, and hands it to an admin.
+          const { raiseDispute } = await import("@qrpay/sdk");
+          console.log(`[merchant] act:dispute building tx`);
+          const prepared = await raiseDispute(client).prepare({
+            orderId: order.orderId,
+          });
+          if (prepared.isErr()) throw new Error(extractErr(prepared.error));
+          setAwaitingSignature(true);
+          return await signAndSubmitPrepared(client, prepared.value, getApi);
         }
         const { complete } = await import("@qrpay/sdk");
         console.log(`[merchant] act:complete building tx`);
@@ -304,6 +446,11 @@ function MerchantInner() {
         try {
           return await sign();
         } catch (e) {
+          // On ACCEPT a spent input means another desk took the order, not
+          // a stale coin set. Retrying waits 30 seconds to fail a second
+          // time, so this reads it for what it is.
+          if (kind === "accept" && isStaleUtxoError(e))
+            throw new OrderTakenError();
           if (!isStaleUtxoError(e)) throw e;
           console.warn(
             `[merchant] act:${kind} built on stale UTxOs — waiting 30s for chain to settle, rebuilding`,
@@ -313,18 +460,10 @@ function MerchantInner() {
         }
       });
       console.log(`[merchant] act:${kind} SUCCESS txHash=${txHash.slice(0, 10)}…`);
-      // Record the hash so home/recent and merchant desk can show it.
-      await fetch("/api/orders/record-tx", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          orderId: order.orderId,
-          kind,
-          txHash,
-          ...(kind === "accept" && merchantPkh ? { merchantPkh } : {}),
-          ...(kind === "accept" && conn ? { merchantAddress: conn.address } : {}),
-        }),
-      });
+      // Nothing to record. Each transaction's CIP-20 tag names its own
+      // step and order, so the desk, the buyer's screen and the public
+      // dashboard all read a trade's history off the chain rather than
+      // from whatever a sequence of writes left in a blob store.
       setTimeout(load, 2500);
     } catch (e) {
       if (kind === "accept") {
@@ -332,6 +471,11 @@ function MerchantInner() {
           const { [order.orderId]: _, ...rest } = p;
           return rest;
         });
+      }
+      if (e instanceof OrderTakenError) {
+        setTaken((t) => ({ ...t, [order.orderId]: true }));
+        setTimeout(load, 1500);
+        return;
       }
       const msg = String(e instanceof Error ? e.message : e);
       if (silent) {
@@ -343,8 +487,18 @@ function MerchantInner() {
         setError(msg);
       }
     } finally {
+      if (kind === "accept" && merchantPkh)
+        void fetch("/api/orders/claim", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            orderId: order.orderId,
+            pkh: merchantPkh,
+            release: true,
+          }),
+        }).catch(() => {});
       setAwaitingSignature(false);
-      setBusy((b) => ({ ...b, [order.orderId]: false }));
+      setBusy((b) => ({ ...b, [order.orderId]: undefined }));
     }
   };
 
@@ -424,25 +578,30 @@ function MerchantInner() {
   const mine = (o: WireOrder) =>
     !!merchantPkh && (!o.merchant || o.merchant === merchantPkh);
   const placed = all.filter((o) => o.status === "Placed" && !o.acceptTxHash);
-  // Buyer's confirmation is known from the registry the moment they tap
-  // "Yes, received" — waiting for the chain to show status Paid made
-  // this section appear a block late, with most of the dispute
-  // countdown already burned. The dispute deadline for an optimistic
-  // row is buyerConfirmed + 60s, which matches the datum (both anchor
-  // at the buyer's click).
+
+  // Orders this merchant is holding and still owes the shop payment on.
+  //
+  // The old filter also excluded anything with `buyerConfirmed` set and
+  // grafted a 60-second dispute deadline onto it. Both were artefacts of
+  // the four-transaction flow, where a buyer's confirmation left the order
+  // on chain for a merchant to claim afterwards. Since ConfirmAndRelease,
+  // a buyer's confirmation IS the payout: the order leaves the script in
+  // the same transaction, so there is no confirmed-but-unclaimed state to
+  // model and no window to count down.
   const accepted = all.filter(
     (o) =>
       (o.status === "Accepted" || (o.status === "Placed" && o.acceptTxHash)) &&
-      !o.buyerConfirmed &&
       mine(o),
   );
-  const paid = all
-    .filter((o) => (o.status === "Paid" || !!o.buyerConfirmed) && mine(o))
-    .map((o) =>
-      o.status === "Paid"
-        ? o
-        : { ...o, disputeDeadline: (o.buyerConfirmed ?? Date.now()) + 60_000 },
-    );
+
+  // The fallback path: this merchant marked the fiat sent and the buyer
+  // never confirmed. Claimable once the dispute window in the datum
+  // closes — 15 minutes at the earliest, which the validator enforces.
+  const paid = all.filter((o) => o.status === "Paid" && mine(o));
+
+  // Frozen by either side. Nothing either of them can do until an admin
+  // rules on it, so the row exists to say exactly that.
+  const disputed = all.filter((o) => o.status === "Disputed" && mine(o));
 
   // Clean up optimistic accepts once on-chain confirms
   useEffect(() => {
@@ -463,58 +622,36 @@ function MerchantInner() {
     });
   }, [orders]);
 
-  // Poke the server-side release for any Paid order past its dispute
-  // deadline. The server signs with the admin hot wallet — no merchant
-  // wallet popup. Runs on a REAL 3s clock (an effect keyed on the order
-  // list only re-fires when the list changes — a countdown ending is
-  // not a list change, and releases sat unpoked for ages).
+  // Fallback release for an order the USER never confirmed.
+  //
+  // The happy path no longer reaches here at all: ConfirmAndRelease pays
+  // the merchant inside the user's own confirmation. An order sitting in
+  // Paid past its dispute deadline means the MERCHANT marked it paid and
+  // the user went quiet — so the merchant claims it, signing from their
+  // own wallet. There is no server key left to do it for them.
+  //
+  // Runs on a REAL 3s clock: an effect keyed on the order list only
+  // re-fires when the list changes, and a countdown ending is not a list
+  // change. One attempt per order per 20s so a lingering row cannot pop
+  // the wallet repeatedly.
   const paidRef = useRef<WireOrder[]>([]);
   useEffect(() => {
     paidRef.current = paid;
   }, [paid]);
+  const actRef = useRef(act);
+  actRef.current = act;
   useEffect(() => {
     const iv = setInterval(() => {
       const now = Date.now();
       for (const o of paidRef.current) {
         if (now <= o.disputeDeadline + 1_000) continue;
+        if (o.completeTxHash) continue;
         const last = AUTO_COMPLETE_ATTEMPTED.get(o.orderId) ?? 0;
         if (now - last < 20_000) continue;
         AUTO_COMPLETE_ATTEMPTED.set(o.orderId, now);
-      void fetch("/api/orders/auto-complete", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ orderId: o.orderId }),
-      })
-        .then(async (r) => {
-          const j = (await r.json()) as { txHash?: string; error?: string };
-          if (j.txHash) {
-            console.log(`[merchant] auto-release done tx=${j.txHash.slice(0, 10)}…`);
-            // Flip the row to "Released ✓" immediately — polls can lag
-            // the registry/chain by up to a minute, and the release is
-            // already a fact.
-            const txHash = j.txHash;
-            const cached = META_CACHE.get(o.orderId);
-            META_CACHE.set(o.orderId, {
-              paymentAddress: cached?.paymentAddress ?? null,
-              payeeName: cached?.payeeName ?? null,
-              buyerConfirmed: cached?.buyerConfirmed ?? null,
-              merchantPaid: cached?.merchantPaid ?? null,
-              placeTxHash: cached?.placeTxHash ?? null,
-              acceptTxHash: cached?.acceptTxHash ?? null,
-              buyerConfirmedTxHash: cached?.buyerConfirmedTxHash ?? null,
-              completeTxHash: txHash,
-            });
-            setOrders((prev) =>
-              prev.map((x) =>
-                x.orderId === o.orderId ? { ...x, completeTxHash: txHash } : x,
-              ),
-            );
-            setTimeout(load, 2000);
-          } else if (j.error) {
-            console.warn("[merchant] auto-release:", j.error);
-          }
-        })
-        .catch(() => {});
+        // silent: a stale-handle failure in the background should not
+        // throw a red card at the merchant — the next tick retries.
+        void actRef.current("complete", o, true);
       }
     }, 3_000);
     return () => clearInterval(iv);
@@ -592,7 +729,7 @@ function MerchantInner() {
               Merchant
             </span>
           </nav>
-          <span className="pill hidden sm:inline-flex">preprod</span>
+          <TestnetPill className="hidden sm:inline-flex" />
         </div>
         <WalletButton />
       </header>
@@ -607,9 +744,14 @@ function MerchantInner() {
                   {balance ?? "…"}
                 </span>
                 <span className="text-sm text-[color:var(--text-muted)]">
-                  tUSDM
+                  {coinBals && coinBals.length > 1 ? "in stablecoins" : <Stable />}
                 </span>
               </div>
+              {coinBals && coinBals.length > 1 && (
+                <div className="mt-1 text-xs font-mono text-[color:var(--text-muted)]">
+                  {coinBals.map((c) => `${c.symbol} ${formatUnits(c.units)}`).join(" · ")}
+                </div>
+              )}
             </div>
             <div className="flex gap-6 text-sm">
               <div>
@@ -647,17 +789,67 @@ function MerchantInner() {
           </div>
         )}
 
+        {/* A merchant configures their own desk — we provision nothing.
+            Shown collapsed once it is complete so it stops competing with
+            the order sections for attention. */}
+        {deskSetupOpen ? (
+          <DeskSetup onReady={() => setDeskSetupOpen(false)} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setDeskSetupOpen(true)}
+            className="text-xs text-[color:var(--text-muted)] hover:text-[color:var(--text)] underline mb-6"
+          >
+            Your desk settings
+          </button>
+        )}
+
+        <QuoteDesk />
+
+        <QuoteBoard />
+
+        {/* Said out loud. A desk acting on a board that could not be
+            refreshed should know that, rather than read it as current. */}
+        {staleMs > 0 && (
+          <div className="text-xs text-[color:var(--warning)] mb-3">
+            Could not reach the chain just now — showing the board from{" "}
+            {Math.round(staleMs / 1000)}s ago. Retrying.
+          </div>
+        )}
+
         <Section title="Waiting for someone to accept" count={placed.length}>
-          {placed.length === 0 && <EmptyRow text="Nothing incoming right now." />}
+          {placed.length === 0 && (
+            <EmptyRow
+              text={
+                !routed
+                  ? "Nothing incoming right now."
+                  : contention === 0
+                    ? // No other desk is watching, so nothing is being held
+                      // back from this one. Saying otherwise would have a
+                      // merchant waiting for orders that are not coming.
+                      "Nothing incoming right now. You are the only desk watching, so anything placed reaches you straight away."
+                    : `Nothing for this desk yet. ${contention} other desk${contention === 1 ? " is" : "s are"} watching, and new orders go to desks with more settled trades first — this one reaches you within a couple of minutes, or sooner as your record grows.`
+              }
+            />
+          )}
           {placed.map((o) => (
             <OrderRow key={o.orderId} o={o}>
-              <button
-                onClick={() => act("accept", o)}
-                disabled={!!busy[o.orderId] || !conn}
-                className="btn btn-primary"
-              >
-                {busy[o.orderId] ? "Accepting…" : "Accept"}
-              </button>
+              {taken[o.orderId] ? (
+                // Not an error state. Another desk was quicker, the order
+                // is gone, and there is nothing for this merchant to do
+                // or retry — so it says that and stops offering a button.
+                <span className="text-xs text-[color:var(--text-muted)]">
+                  Taken by another desk
+                </span>
+              ) : (
+                <button
+                  onClick={() => act("accept", o)}
+                  disabled={!!busy[o.orderId] || !conn}
+                  className="btn btn-primary"
+                >
+                  {busy[o.orderId] === "accept" ? "Accepting…" : "Accept"}
+                </button>
+              )}
             </OrderRow>
           ))}
         </Section>
@@ -670,20 +862,50 @@ function MerchantInner() {
             <PayCard
               key={o.orderId}
               o={o}
-              busy={!!busy[o.orderId]}
+              busy={busy[o.orderId]}
               onMarkPaid={() => markMerchantPaid(o.orderId)}
+              onEscalate={() => escalate(o)}
+              confirming={confirmDispute === o.orderId}
             />
           ))}
         </Section>
 
-        <Section title="Buyer confirmed, claim tUSDM" count={paid.length}>
+        <Section title="Marked paid, waiting out the window" count={paid.length}>
           {paid.length === 0 && (
-            <EmptyRow text="After buyer taps 'Yes I received', you can complete." />
+            <EmptyRow text="A buyer who confirms releases your stablecoins straight away — nothing lands here unless they go quiet." />
           )}
           {paid.map((o) => (
             <OrderRow key={o.orderId} o={o}>
               <CompleteButton o={o} />
+              <button
+                onClick={() => escalate(o)}
+                disabled={!!busy[o.orderId] || !conn}
+                className="text-xs underline text-[color:var(--warning)] hover:opacity-80 disabled:opacity-50"
+                title="Freeze the escrow so the buyer cannot refund themselves, and hand it to an admin"
+              >
+                {busy[o.orderId] === "dispute"
+                  ? "Freezing…"
+                  : confirmDispute === o.orderId
+                    ? "Tap again to freeze this trade"
+                    : "Something's wrong"}
+              </button>
             </OrderRow>
+          ))}
+        </Section>
+
+        <Section title="Disputed, awaiting the resolvers" count={disputed.length}>
+          {disputed.length === 0 && (
+            <EmptyRow text="Nothing is frozen." />
+          )}
+          {disputed.map((o) => (
+            <Fragment key={o.orderId}>
+              <OrderRow o={o}>
+                <span className="text-xs text-[color:var(--text-muted)]">
+                  Frozen — the resolvers decide. Neither side can move it.
+                </span>
+              </OrderRow>
+              {conn && <DisputeProof o={o} address={conn.address} getApi={getApi} />}
+            </Fragment>
           ))}
         </Section>
       </div>
@@ -699,7 +921,7 @@ function MerchantOnboarding() {
         Earn 2% on every trade you settle
       </h1>
       <p className="text-[color:var(--text-muted)] mb-8 max-w-lg">
-        Merchants provide the local cash side of anyqr. You bridge tUSDM buyers
+        Merchants provide the local cash side of anyqr. You bridge stablecoin buyers
         to the real world by paying their QR codes from your bank account.
       </p>
 
@@ -712,7 +934,7 @@ function MerchantOnboarding() {
         <Step
           n={2}
           title="Accept incoming orders"
-          body="A buyer somewhere scanned a UPI, PIX or QRIS code. You tap Accept to claim their order."
+          body="A buyer somewhere scanned a UPI or PIX code. You tap Accept to claim their order."
         />
         <Step
           n={3}
@@ -721,29 +943,25 @@ function MerchantOnboarding() {
         />
         <Step
           n={4}
-          title="Claim your tUSDM"
-          body="Once the buyer confirms receipt, the escrow releases the tUSDM to your wallet automatically after a 5 minute dispute window."
+          title="Get paid the moment they confirm"
+          body="When the buyer confirms the cash arrived, that same transaction pays you — no claim step, no waiting window. If they go quiet, you mark it paid yourself and claim after a 15 minute dispute window."
         />
       </ol>
 
       <div className="card mb-6">
         <div className="eyebrow mb-2">The economics</div>
         <div className="text-sm text-[color:var(--text-muted)] mb-3">
-          Buyer pays a 2% spread on top of the fair tUSDM rate (1 tUSDM ≈ $1
-          ≈ ₹97.65). That spread is your profit for fronting the fiat.
+          The buyer pays a 2% spread on top of the live market rate, quoted
+          before they sign. That spread is your profit for fronting the fiat.
         </div>
         <div className="text-sm font-mono">
-          Example: buyer scans a $5.12 (₹500) QR
+          Example: a buyer scans a ₹500 QR
           <br />
-          You pay $5.12 (₹500) to the shop from your bank
+          You pay ₹500 to the shop from your bank
           <br />
-          You receive{" "}
-          <span className="text-[color:var(--accent-strong)]">
-            5.222 tUSDM
-          </span>{" "}
-          worth $5.22 ($5.12 + $0.10 spread)
+          You receive the ₹500 in the buyer&apos;s stablecoin (<StableList />) at the live rate, plus 2%
           <br />
-          Your profit ≈ $0.10 (₹10) per trade
+          Your profit ≈ 2% of the order, every trade
         </div>
       </div>
 
@@ -818,7 +1036,7 @@ function OrderRow({ o, children }: { o: WireOrder; children: React.ReactNode }) 
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium">
           {ccySymbol}{fiat}{" "}
-          <span className="text-[color:var(--text-muted)]">/ {usdc} tUSDM</span>
+          <span className="text-[color:var(--text-muted)]">/ {usdc} <CoinSymbol coin={o.stablecoin} /></span>
         </div>
         <div className="text-xs text-[color:var(--text-muted)] font-mono truncate flex items-center gap-2">
           <span>#{o.orderId.slice(0, 8)}</span>
@@ -843,7 +1061,7 @@ function TxHashes({ o }: { o: WireOrder }) {
       {items.map((x) => (
         <a
           key={x.tag}
-          href={SCAN_URL + x.hash}
+          href={scanTxUrl(x.hash) ?? undefined}
           target="_blank"
           rel="noopener"
           className="text-[color:var(--text-faint)] hover:text-[color:var(--accent-strong)] underline decoration-dotted"
@@ -877,7 +1095,7 @@ function CompleteButton({ o }: { o: WireOrder }) {
           {mm}:{ss}
         </div>
         <div className="text-xs text-[color:var(--accent-strong)] mt-0.5">
-          +{usdc} tUSDM
+          +{usdc} <CoinSymbol coin={o.stablecoin} />
         </div>
       </div>
     );
@@ -886,7 +1104,7 @@ function CompleteButton({ o }: { o: WireOrder }) {
     return (
       <div className="text-right">
         <a
-          href={SCAN_URL + o.completeTxHash}
+          href={scanTxUrl(o.completeTxHash) ?? undefined}
           target="_blank"
           rel="noopener"
           className="text-sm font-medium text-[color:var(--accent-strong)] hover:underline"
@@ -894,7 +1112,7 @@ function CompleteButton({ o }: { o: WireOrder }) {
           Released ✓
         </a>
         <div className="text-xs text-[color:var(--accent-strong)] mt-0.5">
-          +{usdc} tUSDM
+          +{usdc} <CoinSymbol coin={o.stablecoin} />
         </div>
       </div>
     );
@@ -906,7 +1124,7 @@ function CompleteButton({ o }: { o: WireOrder }) {
         Releasing…
       </div>
       <div className="text-xs text-[color:var(--accent-strong)] mt-0.5">
-        +{usdc} tUSDM
+        +{usdc} <CoinSymbol coin={o.stablecoin} />
       </div>
     </div>
   );
@@ -916,26 +1134,86 @@ function PayCard({
   o,
   busy,
   onMarkPaid,
+  onEscalate,
+  confirming,
 }: {
   o: WireOrder;
-  busy: boolean;
+  /** The action in flight on this order, if any — never a bare flag,
+   *  so no control here can narrate another control's action. */
+  busy: ActKind | undefined;
   onMarkPaid: () => void;
+  /** Raise a dispute from here. The contract allows it from Accepted as
+   *  well as Paid, by either side — a merchant who has sent the cash and
+   *  cannot get a confirmation needs the same recourse the buyer has. */
+  onEscalate: () => void;
+  /** Second tap pending: the label says what will happen. */
+  confirming: boolean;
 }) {
   const usdc = (Number(o.usdcAmount) / 1_000_000).toFixed(3);
   const fiat = (Number(o.fiatAmount) / 100).toFixed(2);
   const ccySymbol =
     ({ INR: "₹", BRL: "R$", IDR: "Rp" } as Record<string, string>)[o.fiatCurrency] ??
     o.fiatCurrency;
+  /**
+   * The shop's address, decrypted.
+   *
+   * It arrives on chain as ECIES ciphertext in the order's datum, encrypted
+   * to the key this desk published when it accepted. Only this browser can
+   * read it, and Poly1305 means a tampered ciphertext fails here rather
+   * than resolving to an address we might pay.
+   *
+   * `o.paymentAddress` is the legacy plaintext path and is only used when
+   * the datum carries no ciphertext — an order placed before the buyer
+   * pushed one, or by an older client.
+   */
+  const [address, setAddress] = useState<string | null>(null);
+  const [addressError, setAddressError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    if (!o.encryptedPaymentAddr) {
+      setAddress(o.paymentAddress ?? null);
+      setAddressError(null);
+      return;
+    }
+    const keys = eciesKeys();
+    if (!keys) {
+      setAddressError("This browser won't give us the decryption key.");
+      return;
+    }
+    void import("@qrpay/sdk")
+      .then(({ decryptAsMerchant }) =>
+        decryptAsMerchant(o.encryptedPaymentAddr, keys.secretKeyHex),
+      )
+      .then((plain) => {
+        if (!live) return;
+        setAddress(plain);
+        setAddressError(null);
+      })
+      .catch(() => {
+        if (!live) return;
+        setAddress(null);
+        setAddressError(
+          "Couldn't decrypt the shop's address — it wasn't encrypted to this device's key. Don't pay this order.",
+        );
+      });
+    return () => {
+      live = false;
+    };
+  }, [o.encryptedPaymentAddr, o.paymentAddress]);
+
   const upiUri =
-    o.paymentAddress != null
-      ? `upi://pay?pa=${encodeURIComponent(o.paymentAddress)}${
+    address != null
+      ? `upi://pay?pa=${encodeURIComponent(address)}${
           o.payeeName ? `&pn=${encodeURIComponent(o.payeeName)}` : ""
         }&am=${fiat}&cu=${o.fiatCurrency}`
       : null;
 
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!upiUri) return;
+    if (!upiUri) {
+      setDataUrl(null);
+      return;
+    }
     QRCode.toDataURL(upiUri, { width: 220, margin: 1 })
       .then(setDataUrl)
       .catch(() => setDataUrl(null));
@@ -951,8 +1229,14 @@ function PayCard({
             className="w-56 h-56 rounded-lg border border-[color:var(--border-soft)]"
           />
         ) : (
-          <div className="w-56 h-56 rounded-lg border border-dashed border-[color:var(--border-soft)] flex items-center justify-center text-xs text-[color:var(--text-muted)] text-center p-4">
-            No QR metadata
+          <div className="w-56 h-56 rounded-lg border border-dashed border-[color:var(--border-soft)] flex items-center justify-center text-xs text-center p-4">
+            {addressError ? (
+              <span className="text-[color:var(--warning)]">{addressError}</span>
+            ) : (
+              <span className="text-[color:var(--text-muted)]">
+                Waiting for the buyer to send the shop&rsquo;s QR
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -962,7 +1246,7 @@ function PayCard({
           {ccySymbol}{fiat}
         </div>
         <div className="text-xs text-[color:var(--text-muted)] mb-3">
-          You'll receive {usdc} tUSDM once buyer confirms
+          You'll receive {usdc} <CoinSymbol coin={o.stablecoin} /> once buyer confirms
         </div>
         {o.paymentAddress && (
           <div className="card-flat mb-3 !p-3">
@@ -978,24 +1262,36 @@ function PayCard({
           </div>
         )}
         {o.merchantPaid ? (
-          <span className="pill">
-            <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
-            waiting for buyer to confirm receipt
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="pill">
+              <span className="w-1.5 h-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />
+              waiting for buyer to confirm receipt
+            </span>
+            <button
+              onClick={onEscalate}
+              disabled={!!busy}
+              className="btn btn-ghost text-xs"
+              title="Freeze the escrow so the buyer cannot refund themselves, and hand it to an admin"
+            >
+              {busy === "dispute"
+                ? "Freezing…"
+                : confirming
+                  ? "Tap again to freeze this trade"
+                  : "Something's wrong"}
+            </button>
+          </div>
         ) : (
           <button
             onClick={onMarkPaid}
-            disabled={busy}
+            disabled={!!busy}
             className="btn btn-primary w-full sm:w-auto"
           >
-            {busy ? (
-              <span className="inline-flex items-center gap-2">
-                <span className="inline-block w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                Sending…
-              </span>
-            ) : (
-              <>I&apos;ve paid {ccySymbol}{fiat}</>
-            )}
+            {/* No spinner: markMerchantPaid is optimistic and flips this
+                card to "waiting for buyer" on the first press. The old
+                spinner read the shared busy flag, which this action never
+                sets — so it could only ever fire for a DIFFERENT action,
+                announcing "Sending…" while something else ran. */}
+            <>I&apos;ve paid {ccySymbol}{fiat}</>
           </button>
         )}
       </div>

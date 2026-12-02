@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NetworkName, StableList } from "./components/Symbols";
 
 /** Entrance stagger — 80ms steps, matching the 4px rhythm of the layout. */
 const stagger = (step: number) => ({ animationDelay: `${step * 80}ms` });
@@ -15,7 +16,7 @@ export default function Landing() {
         </div>
         <span className="pill">
           <span className="dot-live" aria-hidden />
-          Live on preprod
+          Live on <NetworkName />
         </span>
       </header>
 
@@ -49,7 +50,7 @@ export default function Landing() {
             className="text-[color:var(--text-muted)] text-base sm:text-lg leading-relaxed max-w-xl mb-8 fade-up"
             style={stagger(2)}
           >
-            An Aiken contract escrows your tUSDM while local merchants pay the
+            An Aiken contract escrows your <StableList /> while local merchants pay the
             shop in cash. Non-custodial, on-chain, about a minute end to end.
           </p>
 
@@ -59,7 +60,7 @@ export default function Landing() {
                 href="/start"
                 badge="For anyone with a wallet"
                 title="I want to pay"
-                body="Scan any UPI, PIX or QRIS code and pay from your tUSDM."
+                body="Scan any UPI, PIX or QRIS code and pay from your stablecoins."
                 cta="Start paying"
                 primary
               />
@@ -69,7 +70,7 @@ export default function Landing() {
                 href="/merchant"
                 badge="For local liquidity providers"
                 title="I want to earn"
-                body="Pay the shop from your bank, claim tUSDM plus a 2% spread."
+                body="Pay the shop from your bank, claim stablecoins plus a 2% spread."
                 cta="Open merchant desk"
               />
             </div>
@@ -106,7 +107,7 @@ export default function Landing() {
             escrow.escrow.spend
           </code>
         </span>
-        <span>Preprod testnet · By SyncAI.network</span>
+        <span>Cardano <NetworkName /> · By SyncAI.network</span>
       </footer>
     </main>
   );

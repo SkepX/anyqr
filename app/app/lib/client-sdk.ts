@@ -5,12 +5,122 @@ import type { Cip30Api } from "./wallet";
 /** In-memory cache of the config fetched from /api/config. */
 let _config: QrpayBrowserConfig | null = null;
 
+/**
+ * The network, once /api/config has answered.
+ *
+ * Explorer links render synchronously in JSX, so they read this rather
+ * than awaiting. Null until config lands: callers render nothing rather
+ * than guess, because a Preprod link on a mainnet order is worse than no
+ * link at all.
+ */
+let _network: QrpayBrowserConfig["network"] | null = null;
+export const currentNetwork = () => _network;
+
+/**
+ * The stablecoin's name on this network, for strings built at action time
+ * (messages, titles). Config has loaded by then; the generic fallback only
+ * covers a render before it has, and is right on every network.
+ */
+export const stableSymbol = () => _config?.symbols.stable ?? "USDM";
+
+export interface CoinBalance {
+  symbol: string;
+  policyId: string;
+  assetName: string;
+  /** Base units: millionths, for every coin the escrow accepts. */
+  units: bigint;
+}
+
+/**
+ * The wallet's balance of every stablecoin the escrow accepts.
+ *
+ * The coins come from /api/config with the network, so what is shown is
+ * exactly what an order can lock. Null when the provider did not answer, so
+ * a caller keeps its last reading rather than flashing zero.
+ */
+export async function coinBalances(address: string): Promise<CoinBalance[] | null> {
+  const cfg = await fetchConfig();
+  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
+  const r = await fetch(`${bfBase()}/addresses/${address}`, { headers: { project_id: key ?? "" } });
+  // An address the chain has never seen holds nothing yet.
+  const held: { unit: string; quantity: string }[] =
+    r.status === 404 ? [] : r.ok ? (((await r.json()) as { amount?: { unit: string; quantity: string }[] }).amount ?? []) : [];
+  if (!r.ok && r.status !== 404) return null;
+  return cfg.stablecoins.map((c) => ({
+    symbol: c.symbol,
+    policyId: c.policyId,
+    assetName: c.assetName,
+    units: BigInt(held.find((a) => a.unit === c.policyId + c.assetName)?.quantity ?? "0"),
+  }));
+}
+
+/** Base units as a display amount, three places. */
+export const formatUnits = (u: bigint) => (Number(u) / 1_000_000).toFixed(3);
+
+/** The symbol of a particular coin, falling back to the default's. */
+export const coinSymbol = (coin: { policyId: string; assetName: string } | null | undefined) =>
+  _config?.stablecoins.find((c) => c.policyId === coin?.policyId && c.assetName === coin?.assetName)
+    ?.symbol ?? stableSymbol();
+
 export interface QrpayBrowserConfig {
   validator: { type: "PlutusV3"; script: string };
   usdc: { policyId: string; assetName: string };
   adminPkh: string;
+  /** The resolver set NEW orders are placed with. */
+  resolvers: { keys: string[]; threshold: number };
+  /** What the default stablecoin and ADA are called on this network. */
+  symbols: { stable: string; ada: string };
+  /** Every coin an order may lock; the first is the default. */
+  stablecoins: { symbol: string; policyId: string; assetName: string; decimals: number }[];
+  /** The protocol fee every order must carry, or null for none. */
+  fee: { bps: number; address: string } | null;
   scriptAddress: string;
   network: "Preprod" | "Mainnet" | "Preview";
+  /**
+   * The identity state thread's validator, address and token policy.
+   *
+   * Comes from the server already resolved for the configured network, so
+   * nothing in the browser has to know which chain it is on.
+   */
+  identity: {
+    validator: { type: "PlutusV3"; script: string };
+    address: string;
+    policyId: string;
+  };
+}
+
+/**
+ * Blockfrost API root for the loaded network.
+ *
+ * Several call sites hit Blockfrost directly rather than through Lucid
+ * (balances, a tx's utxos) and each one used to carry its own hardcoded
+ * host. Throws if config has not loaded, which is a programming error at
+ * those call sites, not a runtime condition to paper over.
+ */
+export function bfBase(): string {
+  if (!_network) throw new Error("config not loaded — call fetchConfig() first");
+  // Imported lazily elsewhere; inlined here to keep this function sync.
+  const host =
+    _network === "Mainnet"
+      ? "cardano-mainnet"
+      : _network === "Preprod"
+        ? "cardano-preprod"
+        : "cardano-preview";
+  return `https://${host}.blockfrost.io/api/v0`;
+}
+
+/**
+ * Explorer transaction link for the loaded network.
+ *
+ * Returns null when the network is not known yet or there is no hash, so a
+ * caller can render `href={scanTxUrl(h) ?? undefined}` without guarding —
+ * an anchor with no href is inert, which is the right failure.
+ */
+export function scanTxUrl(txHash: string | null | undefined): string | null {
+  if (!_network || !txHash) return null;
+  const sub =
+    _network === "Mainnet" ? "" : _network === "Preprod" ? "preprod." : "preview.";
+  return `https://${sub}cardanoscan.io/transaction/${txHash}`;
 }
 
 export async function fetchConfig(): Promise<QrpayBrowserConfig> {
@@ -18,6 +128,7 @@ export async function fetchConfig(): Promise<QrpayBrowserConfig> {
   const r = await fetch("/api/config");
   if (!r.ok) throw new Error("failed to load /api/config");
   _config = (await r.json()) as QrpayBrowserConfig;
+  _network = _config.network;
   return _config;
 }
 
@@ -27,17 +138,35 @@ export async function fetchConfig(): Promise<QrpayBrowserConfig> {
  *  produces endless inscrutable ledger rejections. */
 export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const cfg = await fetchConfig();
+  // Refuse a wallet on the other chain before building anything: a
+  // testnet wallet building against mainnet (or the reverse) fails late
+  // and confusingly, after the user has waited through coin selection.
+  const walletNet = await api.getNetworkId().catch(() => null);
+  const wantNet = cfg.network === "Mainnet" ? 1 : 0;
+  if (walletNet !== null && walletNet !== wantNet)
+    throw new Error(
+      `Your wallet is on ${walletNet === 1 ? "mainnet" : "a testnet"}, but anyqr runs on ${cfg.network}. Switch networks in your wallet and reconnect.`,
+    );
   const { Lucid, Blockfrost } = await import("@lucid-evolution/lucid");
   const { createClient } = await import("@qrpay/sdk");
   const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
   if (!key) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
+  const { blockfrostUrl } = await import("@qrpay/sdk");
   const lucid = await Lucid(
-    new Blockfrost("https://cardano-preprod.blockfrost.io/api/v0", key),
+    new Blockfrost(blockfrostUrl(cfg.network), key),
     cfg.network,
   );
-  lucid.selectWallet.fromAPI(
-    api as unknown as Parameters<typeof lucid.selectWallet.fromAPI>[0],
-  );
+  // The demo wallet carries its seed on the api object. Handing it to
+  // Lucid directly means the shim only has to answer the handful of
+  // CIP-30 calls this app makes, rather than the whole surface Lucid
+  // would otherwise drive — coin selection, collateral and signing are
+  // then native, and identical to a real wallet's path from here on.
+  const demoSeed = (api as unknown as { __demoSeed?: string }).__demoSeed;
+  if (demoSeed) lucid.selectWallet.fromSeed(demoSeed);
+  else
+    lucid.selectWallet.fromAPI(
+      api as unknown as Parameters<typeof lucid.selectWallet.fromAPI>[0],
+    );
   // Coin-select from Blockfrost's CONFIRMED view, not the wallet's
   // optimistic one. Lace's getUtxos() includes change from txs still in
   // the mempool; building on a not-yet-confirmed output gets rejected
@@ -51,13 +180,15 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const ada = Number(lovelace) / 1e6;
   if (ada < minFreeAda)
     throw new Error(
-      `Wallet has only ${ada.toFixed(2)} tADA. This action needs about ${minFreeAda}+ tADA free for network fees${minFreeAda >= 8 ? " and 5 tADA collateral" : ""} — top up tADA and retry.`,
+      `Wallet has only ${ada.toFixed(2)} ${cfg.symbols.ada}. This action needs about ${minFreeAda}+ ${cfg.symbols.ada} free for network fees${minFreeAda >= 8 ? ` and 5 ${cfg.symbols.ada} collateral` : ""} — top up and retry.`,
     );
   return createClient({
     lucid,
     validator: cfg.validator,
     usdc: cfg.usdc,
     adminPkh: cfg.adminPkh,
+    resolvers: cfg.resolvers,
+    fee: cfg.fee ?? undefined,
   });
 }
 
@@ -85,7 +216,7 @@ export async function refreshWalletView(
     for (let i = 1; i <= 3; i++) {
       try {
         const r = await fetch(
-          `https://cardano-preprod.blockfrost.io/api/v0/txs/${excludeSpentByTx}/utxos`,
+          `${bfBase()}/txs/${excludeSpentByTx}/utxos`,
           { headers: { project_id: key } },
         );
         if (r.ok) {
@@ -241,34 +372,21 @@ export function isStaleUtxoError(e: unknown): boolean {
   return STALE_UTXO_RE.test(msg);
 }
 
-/** Sign + submit a prepared tx through a freshly validated wallet handle.
+/**
+ * The unsigned CBOR of a prepared transaction, repaired if it needs it.
  *
- *  The build phase runs 30s+ with zero wallet traffic — long enough for
- *  Chrome to idle-kill the wallet extension's service worker, which
- *  permanently invalidates the CIP-30 handle the Lucid client was built
- *  with ("RemoteApiShutdownError ... object can no longer be used").
- *  Lucid captures the wallet per-TxSignBuilder at creation, so a stale
- *  handle inside `prepared` can't just be swapped. Instead: fetch a
- *  live handle (getApi probes and re-enables only if the channel died),
- *  re-select it on the Lucid instance, and re-wrap the built tx via
- *  fromTx() — which binds sign AND submit to the current wallet. */
-export async function signAndSubmitPrepared(
+ * Some browser sessions have produced script txs whose serialized body was
+ * MISSING the collateral return — every submit door rejects those with
+ * CollateralContainsNonADA, while the identical build in Node carries the
+ * field. The repair changes the txid, so it must precede any signature:
+ * that is why a co-signed Resolve goes through here too, before the first
+ * resolver signs.
+ */
+export async function unsignedCborOf(
   client: BuiltClient,
   prepared: TxSignBuilder,
-  getLiveApi: () => Promise<Cip30Api | null>,
 ): Promise<string> {
   const lucid = client.cfg.lucid;
-  const live = await getLiveApi();
-  if (live) {
-    lucid.selectWallet.fromAPI(
-      live as unknown as Parameters<typeof lucid.selectWallet.fromAPI>[0],
-    );
-  }
-  // Some browser sessions have produced script txs whose serialized
-  // body was MISSING the collateral return — every submit door rejects
-  // those with CollateralContainsNonADA, while the identical build in
-  // Node carries the field. Detect and repair BEFORE signing (the
-  // repair changes the txid, so it must precede the signature).
   let unsignedCbor = prepared.toCBOR();
   try {
     const mod = (await import("@lucid-evolution/lucid")) as unknown as {
@@ -320,6 +438,33 @@ export async function signAndSubmitPrepared(
       String((e as { message?: string })?.message ?? e).slice(0, 160),
     );
   }
+  return unsignedCbor;
+}
+
+/** Sign + submit a prepared tx through a freshly validated wallet handle.
+ *
+ *  The build phase runs 30s+ with zero wallet traffic — long enough for
+ *  Chrome to idle-kill the wallet extension's service worker, which
+ *  permanently invalidates the CIP-30 handle the Lucid client was built
+ *  with ("RemoteApiShutdownError ... object can no longer be used").
+ *  Lucid captures the wallet per-TxSignBuilder at creation, so a stale
+ *  handle inside `prepared` can't just be swapped. Instead: fetch a
+ *  live handle (getApi probes and re-enables only if the channel died),
+ *  re-select it on the Lucid instance, and re-wrap the built tx via
+ *  fromTx() — which binds sign AND submit to the current wallet. */
+export async function signAndSubmitPrepared(
+  client: BuiltClient,
+  prepared: TxSignBuilder,
+  getLiveApi: () => Promise<Cip30Api | null>,
+): Promise<string> {
+  const lucid = client.cfg.lucid;
+  const live = await getLiveApi();
+  if (live) {
+    lucid.selectWallet.fromAPI(
+      live as unknown as Parameters<typeof lucid.selectWallet.fromAPI>[0],
+    );
+  }
+  const unsignedCbor = await unsignedCborOf(client, prepared);
   const rebound = lucid.fromTx(unsignedCbor);
   console.log("[submit] requesting wallet signature");
   const signed = await withStepTimeout(

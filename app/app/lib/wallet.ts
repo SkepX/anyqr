@@ -21,6 +21,11 @@ export const KNOWN_WALLETS = [
   { key: "gerowallet", label: "GeroWallet" },
   { key: "nufi", label: "NuFi" },
   { key: "flint", label: "Flint" },
+  // Built into the page rather than installed, and only when the demo
+  // wallet is switched on — see lib/demo-wallet.ts, which refuses to
+  // register these at all on Mainnet.
+  { key: "demobuyer", label: "Demo buyer" },
+  { key: "demomerchant", label: "Demo merchant" },
 ] as const;
 
 export interface DetectedWallet {
@@ -46,6 +51,18 @@ export interface Cip30Api {
   getBalance: () => Promise<string>; // hex-encoded cbor
   signTx: (tx: string, partial?: boolean) => Promise<string>;
   submitTx: (tx: string) => Promise<string>;
+  /**
+   * CIP-30 data signing. Returns a COSE_Sign1 with its signature.
+   *
+   * Used to DERIVE the identity passcode from the wallet rather than
+   * storing one — see `lib/keri.ts`. Ed25519 signatures are deterministic
+   * (RFC 8032), so the same wallet over the same message always yields the
+   * same bytes, which is what makes the identity recoverable.
+   */
+  signData: (
+    address: string,
+    payload: string,
+  ) => Promise<{ signature: string; key: string }>;
 }
 
 type Cardano = Record<string, Cip30Injection | undefined>;
@@ -97,6 +114,11 @@ const WalletCtx = createContext<WalletState | null>(null);
 /** Global provider — mount once at the app root so every consumer shares
  *  a single connection state. */
 export function WalletProvider({ children }: { children: ReactNode }) {
+  // Registered before the first scan so the demo wallets appear in the
+  // chooser alongside any real ones, rather than popping in a beat later.
+  useEffect(() => {
+    void import("./demo-wallet").then((m) => m.installDemoWallets());
+  }, []);
   const value = useWalletConnectInternal();
   return createElement(WalletCtx.Provider, { value }, children);
 }

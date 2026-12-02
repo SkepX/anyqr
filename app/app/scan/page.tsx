@@ -1,7 +1,8 @@
 "use client";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { parseUpiQr } from "../lib/qr";
+import { parseQr } from "@qrpay/sdk";
+import { CORRIDORS } from "@qrpay/sdk";
 
 function ScanInner() {
   const router = useRouter();
@@ -14,13 +15,28 @@ function ScanInner() {
 
   const handleText = useCallback(
     (text: string) => {
-      const parsed = parseUpiQr(text);
+      const parsed = parseQr(text);
       if (!parsed) {
-        setError("Not a UPI QR. Try again.");
+        const rails = CORRIDORS.map((c) => c.rail).join(", ");
+        setError(`Not a payment QR we can read. Supported: ${rails}.`);
+        return;
+      }
+      // The corridor chosen on /start and the one the QR belongs to have to
+      // agree: paying a Brazilian shop against a rupee quote would hand the
+      // merchant the wrong amount in the wrong currency.
+      if (parsed.currency !== ccy) {
+        setError(
+          `That is a ${parsed.rail} code in ${parsed.currency}, but you chose ${ccy}. Go back and pick ${parsed.currency}.`,
+        );
+        return;
+      }
+      if (!parsed.checksumValid) {
+        setError("That code's checksum failed — it may have scanned wrong. Try again.");
         return;
       }
       const qs = new URLSearchParams({
         pa: parsed.paymentAddress,
+        rail: parsed.rail,
         ...(parsed.payeeName ? { pn: parsed.payeeName } : {}),
         ...(parsed.amount ? { am: String(parsed.amount) } : {}),
         ccy,

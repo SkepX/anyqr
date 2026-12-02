@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fetchConfig } from "../lib/client-sdk";
 import { KNOWN_WALLETS, shortAddr, useWalletConnect } from "../lib/wallet";
 
 /**
@@ -30,6 +31,15 @@ export function QrLogo({ className = "w-full h-full" }: { className?: string }) 
 
 export function WalletButton() {
   const { conn, installed, busy, error, connect, disconnect } = useWalletConnect();
+  // CIP-30 network ids: 1 is mainnet, 0 every testnet. Read from the
+  // server's configured network, not assumed — a hard-coded 0 flagged
+  // every correct wallet as wrong the day the app moved to mainnet.
+  const [expectedNetworkId, setExpectedNetworkId] = useState<number | null>(null);
+  useEffect(() => {
+    fetchConfig()
+      .then((c) => setExpectedNetworkId(c.network === "Mainnet" ? 1 : 0))
+      .catch(() => {});
+  }, []);
   const [open, setOpen] = useState(false);
 
   if (conn) {
@@ -47,7 +57,7 @@ export function WalletButton() {
           <div className="absolute right-0 mt-2 w-64 card z-40">
             <div className="text-xs text-[color:var(--text-muted)] mb-1">
               Connected via {conn.key}
-              {conn.networkId !== 0 && (
+              {expectedNetworkId !== null && conn.networkId !== expectedNetworkId && (
                 <span className="ml-2 text-[color:var(--warning)]">
                   ⚠ wrong network
                 </span>

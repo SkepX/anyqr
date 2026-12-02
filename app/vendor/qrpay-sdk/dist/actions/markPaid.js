@@ -1,11 +1,30 @@
 import { z } from "zod";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+/**
+ * The merchant's fallback: they sent the cash and the user has gone quiet.
+ *
+ * A present user never comes through here — `confirmAndRelease` pays the
+ * merchant inside their confirmation. So the dispute window this opens is
+ * the only thing protecting a user from a merchant who claims to have paid
+ * and has not, and the bounds below are the validator's, not a preference:
+ * at least 15 minutes so a person can notice and dispute, at most 24 hours
+ * so a long window cannot lock the merchant's capital indefinitely.
+ *
+ * These used to allow one minute, which the validator now rejects — the SDK
+ * would happily build a transaction that could not settle.
+ */
+const MIN_WINDOW_MIN = 15;
+const MAX_WINDOW_MIN = 24 * 60;
 const Params = z.object({
     orderId: z.string(),
-    /** Minutes of dispute window before merchant can complete. 10–30 accepted
-     *  on-chain; default 15. */
-    disputeWindowMin: z.number().int().min(1).max(30).default(15),
+    /** Minutes of dispute window. The validator enforces 15 to 1440. */
+    disputeWindowMin: z
+        .number()
+        .int()
+        .min(MIN_WINDOW_MIN)
+        .max(MAX_WINDOW_MIN)
+        .default(MIN_WINDOW_MIN),
 });
 export const markPaid = (client) => {
     const prepare = (raw) => parseParams(Params, raw).asyncAndThen((p) => client.findOrderById(p.orderId).andThen((order) => fromTx(async () => {
@@ -19,9 +38,9 @@ export const markPaid = (client) => {
         return beginSpend(client, order, "MarkPaid")
             .pay.ToContract(client.scriptAddress, inlineDatum(newDatum), escrowValue(client, order))
             .addSignerKey(signer)
-            .validFrom(now - 60_000)
+            .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: 2000000n });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };
