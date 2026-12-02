@@ -8,7 +8,7 @@ import {
   type FlowStep,
   type Integration,
 } from "@qrpay/sdk";
-import { bf, pkhOf, scanEscrowTxs, scanIdentityTxs, type TaggedTx } from "./chain";
+import { bf, epochOf, pkhOf, scanEscrowTxs, scanIdentityTxs, type TaggedTx } from "./chain";
 import { loadScanStore, saveScanStore } from "./scan-store";
 import { footprint, ownWallets } from "./footprint";
 import { network } from "./server";
@@ -131,7 +131,25 @@ export async function indexFootprint(max = 20_000): Promise<IndexerResult> {
   for (const h of escrowScan.examined) store.escrow[h] = fresh.get(h) ?? null;
   for (const t of identityScan.counted) store.identity[t.txHash] = { tx: t };
   for (const n of identityScan.nonConformant) store.identity[n.txHash] = { problems: n.problems };
-  if (escrowScan.examined.length > 0 || identityScan.examined.length > 0)
+
+  // Rows stored while a block lookup went unanswered carry epoch -1, and
+  // paging stops at known history, so a scan never reaches them again.
+  // Ask for their epoch here until the provider answers.
+  const unplaced = [
+    ...Object.values(store.escrow),
+    ...Object.values(store.identity).map((v) => ("tx" in v ? v.tx : null)),
+  ].filter((t): t is TaggedTx => t !== null && t.epoch < 0);
+  let repaired = 0;
+  await Promise.all(
+    unplaced.map(async (t) => {
+      const epoch = await epochOf(t.txHash);
+      if (epoch === null) return;
+      t.epoch = epoch;
+      repaired += 1;
+    }),
+  );
+
+  if (escrowScan.examined.length > 0 || identityScan.examined.length > 0 || repaired > 0)
     await saveScanStore(network(), fp.escrow.scriptHash, store);
 
   const tagged = Object.values(store.escrow).filter((t): t is TaggedTx => t !== null);

@@ -282,10 +282,12 @@ export async function scanEscrowTxs(
       metadataOf(txHash),
     ]);
     if (!detail || !meta) return null;
-    examined.push(txHash);
 
     const msg = meta[String(MESSAGE_LABEL)];
-    if (!isAnyqrMessage(msg)) return null;
+    if (!isAnyqrMessage(msg)) {
+      examined.push(txHash);
+      return null;
+    }
 
     // The epoch costs an extra round trip per transaction and only the
     // adoption indexer reports per-epoch totals. The order board does not,
@@ -296,6 +298,11 @@ export async function scanEscrowTxs(
         : Promise.resolve(null),
       payersOf(txHash, scriptAddress),
     ]);
+    // A block the provider could not answer for is read again next scan.
+    // Marked examined with epoch -1, it was cached that way for good and
+    // left out of every per-epoch total (Preprod /stats, 3 Dec 2026).
+    if (opts.withEpoch && !block) return null;
+    examined.push(txHash);
 
     return {
       txHash,
@@ -388,12 +395,12 @@ export async function scanIdentityTxs(
   for (const r of read) {
     if (!r) continue;
     const { txHash, detail, meta } = r;
-    examined.push(txHash);
     const anchored = parseIdentityMetadata(txHash, meta);
     const problems = checkAnchorConformance(anchored);
     const tagged = isAnyqrMessage(meta[String(MESSAGE_LABEL)]);
 
     if (!tagged || problems.length > 0) {
+      examined.push(txHash);
       nonConformant.push({
         txHash,
         problems: tagged ? problems : ["not tagged as an anyqr transaction"],
@@ -401,11 +408,14 @@ export async function scanIdentityTxs(
       continue;
     }
 
+    // As in the escrow scan: no block, no epoch, so read it again next time.
+    if (!r.block) continue;
+    examined.push(txHash);
     counted.push({
       txHash,
       step: "identity",
       orderId: null,
-      epoch: r.block?.epoch ?? -1,
+      epoch: r.block.epoch,
       blockTime: detail.block_time,
       feeLovelace: detail.fees,
       payers: r.payers,
@@ -413,6 +423,14 @@ export async function scanIdentityTxs(
     });
   }
   return { counted, nonConformant, examined };
+}
+
+/** The epoch a transaction's block is in; null if the provider cannot say. */
+export async function epochOf(txHash: string): Promise<number | null> {
+  const detail = await bfImmutable<{ block_height: number }>(`/txs/${txHash}`);
+  if (!detail) return null;
+  const block = await bfImmutable<{ epoch: number }>(`/blocks/${detail.block_height}`);
+  return block?.epoch ?? null;
 }
 
 /**
