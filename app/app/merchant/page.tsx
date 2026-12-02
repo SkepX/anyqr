@@ -17,6 +17,7 @@ import {
   coinBalances,
   formatUnits,
   type CoinBalance,
+  plainTxError,
 } from "../lib/client-sdk";
 import {
   isDeadChannelError,
@@ -395,7 +396,7 @@ function MerchantInner() {
           // be dead by now.
           console.log(`[merchant] act:accept signing + submitting`);
           setAwaitingSignature(true);
-          const txHash = await signAndSubmitPrepared(client, prepared.value, getApi);
+          const txHash = await signAndSubmitPrepared(client, prepared.value, getApi, () => setAwaitingSignature(false));
           console.log(`[merchant] act:accept submitted`);
           return txHash;
         }
@@ -410,7 +411,7 @@ function MerchantInner() {
           });
           if (prepared.isErr()) throw new Error(extractErr(prepared.error));
           setAwaitingSignature(true);
-          return await signAndSubmitPrepared(client, prepared.value, getApi);
+          return await signAndSubmitPrepared(client, prepared.value, getApi, () => setAwaitingSignature(false));
         }
         const { complete } = await import("@qrpay/sdk");
         console.log(`[merchant] act:complete building tx`);
@@ -418,7 +419,7 @@ function MerchantInner() {
         if (prepared.isErr()) throw new Error(extractErr(prepared.error));
         console.log(`[merchant] act:complete signing + submitting`);
         setAwaitingSignature(true);
-        return await signAndSubmitPrepared(client, prepared.value, getApi);
+        return await signAndSubmitPrepared(client, prepared.value, getApi, () => setAwaitingSignature(false));
       };
       const sign = async (): Promise<string> => {
         console.log(`[merchant] act:${kind} calling getApi`);
@@ -484,7 +485,7 @@ function MerchantInner() {
         // pop the wallet again on every poll. Refresh to retry manually.
         console.warn("[merchant] auto-complete failed:", msg);
       } else {
-        setError(msg);
+        setError(plainTxError(msg));
       }
     } finally {
       if (kind === "accept" && merchantPkh)
@@ -577,7 +578,12 @@ function MerchantInner() {
   // disappearing".
   const mine = (o: WireOrder) =>
     !!merchantPkh && (!o.merchant || o.merchant === merchantPkh);
-  const placed = all.filter((o) => o.status === "Placed" && !o.acceptTxHash);
+  // A wallet's own orders are not offered to it: the escrow refuses a
+  // merchant who is the order's buyer, and the desk used to list them with
+  // an Accept button anyway.
+  const placed = all.filter(
+    (o) => o.status === "Placed" && !o.acceptTxHash && o.user !== merchantPkh,
+  );
 
   // Orders this merchant is holding and still owes the shop payment on.
   //
@@ -784,8 +790,8 @@ function MerchantInner() {
         {awaitingSignature && (
           <div className="card mb-4 text-sm">
             Waiting for your wallet&apos;s signature. If no wallet window
-            appeared, click the Lace icon in your Chrome toolbar — the
-            request is waiting there.
+            appeared, click your wallet&apos;s icon in the browser toolbar —
+            the request is waiting there.
           </div>
         )}
 
@@ -1283,15 +1289,21 @@ function PayCard({
         ) : (
           <button
             onClick={onMarkPaid}
-            disabled={!!busy}
-            className="btn btn-primary w-full sm:w-auto"
+            // Not before the shop's QR is here: marking paid without it
+            // asks the buyer to confirm a payment that cannot have happened.
+            disabled={!!busy || (!dataUrl && !o.paymentAddress)}
+            className="btn btn-primary w-full sm:w-auto disabled:opacity-50"
           >
             {/* No spinner: markMerchantPaid is optimistic and flips this
                 card to "waiting for buyer" on the first press. The old
                 spinner read the shared busy flag, which this action never
                 sets — so it could only ever fire for a DIFFERENT action,
                 announcing "Sending…" while something else ran. */}
-            <>I&apos;ve paid {ccySymbol}{fiat}</>
+            {dataUrl || o.paymentAddress ? (
+              <>I&apos;ve paid {ccySymbol}{fiat}</>
+            ) : (
+              <>Waiting for the shop&rsquo;s QR</>
+            )}
           </button>
         )}
       </div>
