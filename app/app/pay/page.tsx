@@ -482,7 +482,14 @@ function PayInner() {
         // endpoint — if the order is alive there, adopt its status
         // instead of nuking the session (false positives here stranded
         // a live purchase once).
-        if (status === "placed" && missCount >= 7) {
+        // Not before the place transaction has had time to land. A block
+        // takes ~20s and can take a minute, and while it is in flight a
+        // board holding other buyers' orders lacks ours: this reset a
+        // just-placed order to the amount form, with Pay live again,
+        // whenever the board was not empty (Preprod, 3 Dec 2026).
+        const mayHaveLapsed =
+          seenOnChain || Date.now() - startedAtRef.current > 3 * 60_000;
+        if (status === "placed" && missCount >= 7 && mayHaveLapsed) {
           try {
             const r = await fetch(
               `/api/orders/mine?address=${encodeURIComponent(conn?.address ?? "")}`,

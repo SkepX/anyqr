@@ -42,7 +42,15 @@ export class FallbackProvider implements Provider {
   getUtxosByOutRef(...a: Args<"getUtxosByOutRef">) { return this.call("getUtxosByOutRef", ...a); }
   getDelegation(...a: Args<"getDelegation">) { return this.call("getDelegation", ...a); }
   getDatum(...a: Args<"getDatum">) { return this.call("getDatum", ...a); }
-  awaitTx(...a: Args<"awaitTx">) { return this.call("awaitTx", ...a); }
+  /**
+   * Whichever provider sees the transaction first. Lucid's Blockfrost
+   * awaitTx never fails: it reads an error reply as "not yet" and polls on,
+   * so with the primary over quota a transaction already in a block was
+   * never reported, and the page held its next transaction for minutes.
+   */
+  awaitTx(...a: Args<"awaitTx">) {
+    return Promise.any([this.primary.awaitTx(...a), this.fallback.awaitTx(...a)]);
+  }
   submitTx(...a: Args<"submitTx">) { return this.call("submitTx", ...a); }
   evaluateTx(...a: Args<"evaluateTx">) { return this.call("evaluateTx", ...a); }
 }
