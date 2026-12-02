@@ -191,6 +191,7 @@ export async function readOrderBook(max = 300): Promise<ChainOrder[]> {
       resolverThreshold: 0,
       resolveDeadline: 0,
       stablecoin: d ? { policyId: d.usdc_policy, assetName: d.usdc_name } : { policyId: "", assetName: "" },
+      feeBps: d ? Number(d.fee_bps) : undefined,
     };
     orders.push(build(skeleton, events, true));
   }

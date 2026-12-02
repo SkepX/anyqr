@@ -1269,7 +1269,10 @@ function PayCard({
           {ccySymbol}{fiat}
         </div>
         <div className="text-xs text-[color:var(--text-muted)] mb-3">
-          You'll receive {usdc} <CoinSymbol coin={o.stablecoin} /> once buyer confirms
+          You'll receive{" "}
+          {/* The escrow pays anyqr's fee out of the order at release. */}
+          {((Number(o.usdcAmount) * (1 - (o.feeBps ?? 0) / 10_000)) / 1_000_000).toFixed(3)}{" "}
+          <CoinSymbol coin={o.stablecoin} /> once buyer confirms
         </div>
         {o.paymentAddress && (
           <div className="card-flat mb-3 !p-3">

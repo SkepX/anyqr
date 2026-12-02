@@ -34,6 +34,8 @@ export interface WireOrder {
   resolveDeadline: number;
   /** The coin this order locked — one of the escrow's listed stablecoins. */
   stablecoin: { policyId: string; assetName: string };
+  /** anyqr's fee on this order, fixed when it was placed; taken at release. */
+  feeBps?: number;
   // Off-chain metadata (populated when the order was placed via this app)
   paymentAddress?: string | null;
   payeeName?: string | null;

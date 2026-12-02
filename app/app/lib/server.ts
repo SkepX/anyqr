@@ -234,6 +234,7 @@ export function toWireOrder(o: {
     resolve_deadline: bigint;
     usdc_policy: string;
     usdc_name: string;
+    fee_bps: bigint;
   };
 }): WireOrder {
   return {
@@ -255,5 +256,6 @@ export function toWireOrder(o: {
     resolverThreshold: Number(o.datum.resolver_threshold),
     resolveDeadline: Number(o.datum.resolve_deadline),
     stablecoin: { policyId: o.datum.usdc_policy, assetName: o.datum.usdc_name },
+    feeBps: Number(o.datum.fee_bps),
   };
 }

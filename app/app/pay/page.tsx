@@ -43,12 +43,6 @@ function randomOrderId(): string {
  */
 const DEFAULT_SPREAD_BPS = 200;
 
-/**
- * anyqr's fee, in basis points. Zero until the validator splits it out at
- * release — charging a fee the contract cannot route would just mean the
- * merchant collecting it.
- */
-const PROTOCOL_FEE_BPS = 0;
 
 interface Rates {
   rates: Record<string, number>;
@@ -296,8 +290,20 @@ function PayInner() {
    * Checking the size here and not only in the selector matters: a quote
    * capped below this order is not an offer for it.
    */
+  // anyqr's fee, as this deployment's escrow is built with it. It was a
+  // constant 0 from before the validator split the fee out at release;
+  // since then the escrow took it from the merchant's share instead, and
+  // the buyer was quoted a price that did not include it.
+  const [feeBps, setFeeBps] = useState<number | null>(null);
+  useEffect(() => {
+    fetchConfig()
+      .then((c) => setFeeBps(c.fee?.bps ?? 0))
+      .catch(() => {});
+  }, []);
+
   const quoted = useMemo(() => {
     const rate = rates?.rates[ccyCode];
+    if (feeBps === null) return null;
     if (!rate || fiatAmt <= 0) return null;
     try {
       const scale = minorPerMajor(ccyCode);
@@ -307,7 +313,7 @@ function PayInner() {
         minorPerMajor: scale,
         localPerUsd: rate,
         merchantSpreadBps: quote?.spreadBps ?? DEFAULT_SPREAD_BPS,
-        protocolFeeBps: PROTOCOL_FEE_BPS,
+        protocolFeeBps: feeBps,
       });
       const covered =
         !quote || BigInt(quote.maxOrderUsdc) >= provisional.usdcUnits;
@@ -318,12 +324,12 @@ function PayInner() {
         minorPerMajor: scale,
         localPerUsd: rate,
         merchantSpreadBps: DEFAULT_SPREAD_BPS,
-        protocolFeeBps: PROTOCOL_FEE_BPS,
+        protocolFeeBps: feeBps,
       });
     } catch {
       return null;
     }
-  }, [rates, ccyCode, fiatAmt, quote]);
+  }, [rates, ccyCode, fiatAmt, quote, feeBps]);
 
   /** Whether the price shown came from a merchant's published quote. */
   const quotedByMerchant = useMemo(() => {
@@ -334,13 +340,14 @@ function PayInner() {
   const usdcAmt = quoted ? formatUsdc(quoted.usdcUnits).slice(0, -3) : "—";
 
   /** One line explaining the spread, so the price is never unexplained. */
+  const feeNote = feeBps ? ` Plus anyqr's ${(feeBps / 100).toFixed(2)}% fee.` : "";
   const priceNote = !quoted
     ? null
-    : quotedByMerchant
+    : (quotedByMerchant
       ? `Best merchant quote: ${((quote!.spreadBps) / 100).toFixed(2)}% over the market rate.`
       : quote
-        ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — more than any quoting merchant takes (up to ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
-        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`;
+        ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant quotes orders this large (the largest is ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
+        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`) + feeNote;
 
   const pay = async () => {
     if (fiatAmt <= 0) {
