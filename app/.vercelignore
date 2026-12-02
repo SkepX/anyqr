@@ -1,0 +1,10 @@
+# Never upload local settings: .env.local holds the demo wallet seeds and
+# the Reclaim org key, and Next.js would bake anything it finds into the
+# production build. Production settings live in the Vercel project.
+.env
+.env.*
+.env*.local
+.wallets
+.disputes
+.next
+node_modules
