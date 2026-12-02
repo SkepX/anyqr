@@ -32,12 +32,17 @@ async function forward(req: Request, path: string[]) {
   const headers: Record<string, string> = { project_id: process.env.BLOCKFROST_PROJECT_ID ?? "" };
   const type = req.headers.get("content-type");
   if (type) headers["content-type"] = type;
-  const upstream = await fetch(url, {
-    method: req.method,
-    headers,
-    body: isPost ? await req.arrayBuffer() : undefined,
-    cache: "no-store",
-  });
+  // Demeter answers a burst over its quota with an empty 429, which Lucid
+  // then fails to parse ("Unexpected end of JSON input") and the buyer sees
+  // "Something went wrong". Wait it out, as the server's own reads do.
+  const body = isPost ? await req.arrayBuffer() : undefined;
+  let upstream: Response;
+  for (let attempt = 0; ; attempt++) {
+    upstream = await fetch(url, { method: req.method, headers, body, cache: "no-store" });
+    if (attempt >= 3 || ![429, 502, 503, 504].includes(upstream.status)) break;
+    const after = Number(upstream.headers.get("retry-after"));
+    await new Promise((ok) => setTimeout(ok, after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt));
+  }
   return new Response(upstream.body, {
     status: upstream.status,
     headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
