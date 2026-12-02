@@ -27,6 +27,7 @@ export { resolveDispute } from "./actions/resolveDispute.js";
 export { timeoutRefund } from "./actions/timeoutRefund.js";
 // Identity — CIP-0170 attestations (schema + a minimal anchor/read path)
 export { anchorIdentity, identityDigest, identityMetadata, parseIdentityMetadata, checkAnchorConformance, unverifiableOffline } from "./identity/anchor.js";
+export { checkAttestationConformance } from "./identity/attestation.js";
 // CESR qb64 primitives and KERI AID helpers — CIP-0170 conformance.
 export { MtrDex, blake3Digest, canonicalJson, decodeMatter, digestOf, encodeMatter, isQb64, qb64Size } from "./identity/cesr.js";
 export { aidFromKey, aidShape, assertAid, canCarrySeal, keyOfAid } from "./identity/aid.js";

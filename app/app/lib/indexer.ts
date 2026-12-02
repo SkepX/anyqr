@@ -8,7 +8,16 @@ import {
   type FlowStep,
   type Integration,
 } from "@qrpay/sdk";
-import { bf, epochOf, pkhOf, scanEscrowTxs, scanIdentityTxs, type TaggedTx } from "./chain";
+import {
+  bf,
+  epochOf,
+  identityThreadAddress,
+  judgeIdentityTxs,
+  pkhOf,
+  scanEscrowTxs,
+  scanIdentityTxs,
+  type TaggedTx,
+} from "./chain";
 import { loadScanStore, saveScanStore } from "./scan-store";
 import { footprint, ownWallets } from "./footprint";
 import { network } from "./server";
@@ -148,6 +157,25 @@ export async function indexFootprint(max = 20_000): Promise<IndexerResult> {
       repaired += 1;
     }),
   );
+
+  // Rows judged under the anchor-only rule, which refused every quote and
+  // reputation stamp, and counted the identity thread as a payer. A scan
+  // stops at known history and never reads them again, so judge them anew
+  // here. Each matches neither test once re-judged, so this runs once.
+  const thread = identityThreadAddress();
+  const misjudged = Object.entries(store.identity)
+    .filter(([, v]) =>
+      "problems" in v
+        ? v.problems.includes("not a CIP-0170 anyqr identity anchor")
+        : v.tx.payers.includes(thread),
+    )
+    .map(([h]) => h);
+  if (misjudged.length > 0) {
+    const again = await judgeIdentityTxs(misjudged);
+    for (const t of again.counted) store.identity[t.txHash] = { tx: t };
+    for (const n of again.nonConformant) store.identity[n.txHash] = { problems: n.problems };
+    repaired += again.examined.length;
+  }
 
   if (escrowScan.examined.length > 0 || identityScan.examined.length > 0 || repaired > 0)
     await saveScanStore(network(), fp.escrow.scriptHash, store);
