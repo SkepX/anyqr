@@ -26,6 +26,8 @@ import {
 } from "../lib/wallet";
 import { WalletButton } from "../components/WalletButton";
 import { DisputeStatus } from "../components/DisputeStatus";
+import { keriConfig } from "../lib/keri";
+import { anchorBuyer, buyerAnchored } from "../lib/buyer-identity";
 import { CoinSymbol } from "../components/Symbols";
 
 function randomOrderId(): string {
@@ -103,6 +105,14 @@ function PayInner() {
   const addressSentAtRef = useRef<number | null>(null);
   const [placeTx, setPlaceTx] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The one-time identity step before a wallet's first payment. Required:
+   * there is no skip (lib/buyer-identity). Null once this wallet is known
+   * to be anchored.
+   */
+  const [identityStep, setIdentityStep] = useState<
+    null | "checking" | "unchecked" | "ask" | "anchoring"
+  >(null);
   const [seenOnChain, setSeenOnChain] = useState(false);
   // Every accepted coin's balance, and which one this order pays with.
   // The buyer chooses; by default it is whichever they hold most of.
@@ -353,6 +363,25 @@ function PayInner() {
     if (fiatAmt <= 0) {
       setError("Enter the amount first.");
       return;
+    }
+    // A wallet pays once its identity is anchored. Where identity is not
+    // configured nothing could anchor it, so payments go on without.
+    if (conn && keriConfig()) {
+      setError(null);
+      setIdentityStep("checking");
+      try {
+        if (!(await buyerAnchored(getApi, conn.address))) {
+          setIdentityStep("ask");
+          return;
+        }
+      } catch (e) {
+        // Not "ask": a read that failed is not "not anchored", and asking
+        // would charge a second anchor. Offer to check again.
+        setIdentityStep("unchecked");
+        setError(plainTxError(e));
+        return;
+      }
+      setIdentityStep(null);
     }
     setStatus("placing");
     setError(null);
@@ -812,6 +841,24 @@ function PayInner() {
       setEscaping(null);
     }
   };
+  /** Anchor this wallet's identity, then place the order it was asked for. */
+  const setUpIdentity = async () => {
+    if (!conn) return;
+    setIdentityStep("anchoring");
+    setError(null);
+    try {
+      await anchorBuyer(getApi, conn.address);
+    } catch (e) {
+      setIdentityStep("ask");
+      setError(plainTxError(e));
+      return;
+    }
+    // The order builds once the anchor is in a block: the transaction
+    // queue holds it until then (lib/client-sdk), so no coin is spent twice.
+    setIdentityStep(null);
+    await pay();
+  };
+
   /** Kept for the existing call sites: cancelling an unaccepted order. */
   const reclaim = (targetOrderId: string) => escape(targetOrderId, "cancel");
 
@@ -1149,7 +1196,14 @@ function PayInner() {
           </div>
         )}
 
-        {status === "review" ? (
+        {status === "review" && identityStep ? (
+          <IdentityStep
+            step={identityStep}
+            error={error}
+            onContinue={setUpIdentity}
+            onRetry={pay}
+          />
+        ) : status === "review" ? (
           <Review
             payee={pn}
             payeeAddr={pa}
@@ -1312,6 +1366,67 @@ function Review(props: {
             : `Pay ${ccySymbol}${fiatAmt.toFixed(2)}`}
       </button>
     </>
+  );
+}
+
+/**
+ * The one-time identity step before a wallet's first payment.
+ *
+ * No skip, by decision: the payment waits for it. Worded for someone who
+ * has never heard of an AID.
+ */
+function IdentityStep({
+  step,
+  error,
+  onContinue,
+  onRetry,
+}: {
+  step: "checking" | "unchecked" | "ask" | "anchoring";
+  error: string | null;
+  onContinue: () => void;
+  onRetry: () => void;
+}) {
+  if (step === "checking")
+    return (
+      <div className="card">
+        <div className="text-sm text-[color:var(--text-muted)]">
+          Checking your payment identity…
+        </div>
+      </div>
+    );
+  if (step === "unchecked")
+    return (
+      <div className="card">
+        <div className="text-sm font-medium mb-1">Couldn&rsquo;t check your payment identity</div>
+        {error && (
+          <div className="text-xs text-[color:var(--warning)] mb-3 break-words">{error}</div>
+        )}
+        <button onClick={onRetry} className="btn btn-primary w-full py-4 text-base">
+          Try again
+        </button>
+      </div>
+    );
+  return (
+    <div className="card">
+      <div className="eyebrow mb-2">One-time setup</div>
+      <div className="display text-2xl leading-tight mb-2">Set up your payment identity</div>
+      <div className="text-sm text-[color:var(--text-muted)] mb-5 max-w-prose">
+        Needed once per wallet before your first payment. It gives this wallet a
+        history that merchants can see, signed by an identifier only you control.
+        Your wallet asks you to approve it, and it costs a small network fee. Then
+        your payment goes through.
+      </div>
+      <button
+        onClick={onContinue}
+        disabled={step === "anchoring"}
+        className="btn btn-primary w-full py-4 text-base disabled:opacity-60"
+      >
+        {step === "anchoring" ? "Setting up…" : "Continue"}
+      </button>
+      {error && (
+        <div className="text-xs text-[color:var(--warning)] mt-2 break-words">{error}</div>
+      )}
+    </div>
   );
 }
 
