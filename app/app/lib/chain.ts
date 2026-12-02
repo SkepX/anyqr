@@ -1,10 +1,11 @@
 import "server-only";
-import { paymentCredentialOf } from "@lucid-evolution/lucid";
+import { paymentCredentialOf, validatorToAddress } from "@lucid-evolution/lucid";
 import {
   ANYQR_LABEL,
   CIP170_LABEL,
   MESSAGE_LABEL,
   checkAnchorConformance,
+  checkAttestationConformance,
   isAnyqrMessage,
   orderIdOfMessage,
   parseIdentityMetadata,
@@ -15,7 +16,7 @@ import {
   type PublishedQuote,
   type PublishedReputation,
 } from "@qrpay/sdk";
-import { blockfrostBase, network } from "./server";
+import { blockfrostBase, identityScript, network } from "./server";
 import { koiosRead } from "./koios-fallback";
 
 /**
@@ -340,9 +341,10 @@ export async function scanEscrowTxs(
  *
  *   - the CIP-20 tag, so another project writing at the same (as yet
  *     unregistered) label is not counted as ours;
- *   - `checkAnchorConformance`, so an anchor with an offline-detectable
- *     defect is not counted. That excludes the earlier `X`-prefixed
- *     anchors, which are readable and are not CIP-0170 attestations.
+ *   - `checkAttestationConformance`, so an attestation (anchor, quote or
+ *     reputation stamp) with an offline-detectable defect is not counted.
+ *     That excludes the earlier `X`-prefixed anchors, which are readable
+ *     and are not CIP-0170 attestations.
  *
  * `nonConformant` is returned rather than discarded: knowing how many
  * anchors exist but do not qualify is the difference between a measurement
@@ -364,13 +366,34 @@ export async function scanIdentityTxs(
   known?: ReadonlySet<string>,
 ): Promise<IdentityScan & { examined: string[] }> {
   const listed = await labelTxs(max, known);
+  if (!listed) return { counted: [], nonConformant: [], examined: [] };
+  const rows = known ? listed.filter((r) => !known.has(r.tx_hash)) : listed;
+  return judgeIdentityTxs(rows.map((r) => r.tx_hash));
+}
+
+/** Where every anchor, quote and reputation stamp spends its AID's thread. */
+export const identityThreadAddress = () => validatorToAddress(network(), identityScript);
+
+/**
+ * Read and judge identity transactions by hash: the scan's work, shared
+ * with the indexer, which re-judges rows stored under an earlier rule.
+ *
+ * Every anyqr attestation counts, not anchors alone: a merchant's quote
+ * and a counterparty's reputation stamp are ATTESTs by the attester's own
+ * AID too (checkAttestationConformance). Under the anchor-only check every
+ * one of them was refused.
+ */
+export async function judgeIdentityTxs(
+  hashes: string[],
+): Promise<IdentityScan & { examined: string[] }> {
   const counted: TaggedTx[] = [];
   const nonConformant: IdentityScan["nonConformant"] = [];
-  if (!listed) return { counted, nonConformant, examined: [] };
-  const rows = known ? listed.filter((r) => !known.has(r.tx_hash)) : listed;
+  // An attestation spends its AID's thread UTxO, at the identity validator.
+  // That input is a script, not a payer; counted as one, the thread was a
+  // "distinct wallet" in the adoption total.
+  const thread = identityThreadAddress();
 
-  const read = await mapLimit(rows, SCAN_CONCURRENCY, async (row) => {
-    const txHash = row.tx_hash;
+  const read = await mapLimit(hashes, SCAN_CONCURRENCY, async (txHash) => {
     const [detail, meta] = await Promise.all([
       bfImmutable<{ fees: string; block_time: number; block_height: number }>(
         `/txs/${txHash}`,
@@ -378,26 +401,24 @@ export async function scanIdentityTxs(
       metadataOf(txHash),
     ]);
     if (!detail || !meta) return null;
-    const conformant = isAnyqrMessage(meta[String(MESSAGE_LABEL)]) &&
-      checkAnchorConformance(parseIdentityMetadata(txHash, meta)).length === 0;
-    const [block, payers] = conformant
-      ? await Promise.all([
-          bfImmutable<{ epoch: number }>(`/blocks/${detail.block_height}`),
-          // An anchor is signed and paid by the identity's own wallet, so
-          // its inputs are its payers; there is no script input to filter.
-          payersOf(txHash, ""),
-        ])
-      : [null, []];
-    return { txHash, detail, meta, block, payers };
+    const problems = checkAttestationConformance(txHash, meta);
+    const tagged = isAnyqrMessage(meta[String(MESSAGE_LABEL)]);
+    const [block, payers] =
+      tagged && problems.length === 0
+        ? await Promise.all([
+            bfImmutable<{ epoch: number }>(`/blocks/${detail.block_height}`),
+            // Signed and paid by the attester's own wallet, so its inputs,
+            // less the thread, are its payers.
+            payersOf(txHash, thread),
+          ])
+        : [null, []];
+    return { txHash, detail, meta, problems, tagged, block, payers };
   });
 
   const examined: string[] = [];
   for (const r of read) {
     if (!r) continue;
-    const { txHash, detail, meta } = r;
-    const anchored = parseIdentityMetadata(txHash, meta);
-    const problems = checkAnchorConformance(anchored);
-    const tagged = isAnyqrMessage(meta[String(MESSAGE_LABEL)]);
+    const { txHash, detail, meta, problems, tagged } = r;
 
     if (!tagged || problems.length > 0) {
       examined.push(txHash);
@@ -413,7 +434,8 @@ export async function scanIdentityTxs(
     examined.push(txHash);
     counted.push({
       txHash,
-      step: "identity",
+      // "identity" for anchors and reputation stamps, "quote" for quotes.
+      step: stepOfMessage(meta[String(MESSAGE_LABEL)]) ?? "identity",
       orderId: null,
       epoch: r.block.epoch,
       blockTime: detail.block_time,

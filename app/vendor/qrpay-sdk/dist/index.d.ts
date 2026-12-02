@@ -24,6 +24,7 @@ export { raiseDispute } from "./actions/raiseDispute.js";
 export { resolveDispute } from "./actions/resolveDispute.js";
 export { timeoutRefund } from "./actions/timeoutRefund.js";
 export { anchorIdentity, identityDigest, identityMetadata, parseIdentityMetadata, checkAnchorConformance, unverifiableOffline } from "./identity/anchor.js";
+export { checkAttestationConformance } from "./identity/attestation.js";
 export type { KelSeal } from "./identity/anchor.js";
 export { MtrDex, blake3Digest, canonicalJson, decodeMatter, digestOf, encodeMatter, isQb64, qb64Size } from "./identity/cesr.js";
 export { aidFromKey, aidShape, assertAid, canCarrySeal, keyOfAid } from "./identity/aid.js";
