@@ -51,6 +51,13 @@ first.
   answered, Lucid built against it, and a full mainnet build served every
   page and API from it. Use one port for the server and a separate, limited
   port for the browser, whose key is public.
+- **Koios is the fallback.** When Demeter fails or is over its quota (it
+  answers with an empty 429), transactions are built and submitted through
+  Koios, and the server's scans (history, quotes, identity, /stats) read
+  Koios in Blockfrost's shape (`app/app/lib/koios-fallback.ts`). Demeter is
+  then left alone for a minute. Set `KOIOS_TOKEN` (free at koios.rest) so
+  the fallback is not held to Koios's public rate limit. Checked on Preprod
+  on 3 Dec 2026 with Demeter's quota spent.
 - **Test coverage before relying on it**: the scans use
   `/metadata/txs/labels/{label}`, `/addresses/{a}/transactions`,
   `/txs/{h}/utxos`, `/txs/{h}/metadata`, `/blocks/{n}`, `/epochs/latest`,
