@@ -42,10 +42,15 @@ first.
 
 - `BLOCKFROST_URL` (server, scripts) and `NEXT_PUBLIC_BLOCKFROST_URL`
   (browser) point everything at a Blockfrost-compatible API instead.
-- Blockfrost recommends Demeter (TxPipe): one key per network, in the
-  hostname or a `dmtr-api-key` header, paths at the root. Make an account,
-  create one Preprod and one Mainnet port for the server and a separate,
-  limited pair for the browser.
+- Blockfrost recommends Demeter (TxPipe), and anyqr uses it. Checked on
+  mainnet on 2 Dec 2026: Demeter accepts the key in Blockfrost's own
+  `project_id` header (also `dmtr-api-key`, or in the hostname), with or
+  without `/api/v0`, so the settings are just
+  `BLOCKFROST_URL=https://cardano-mainnet.blockfrost-m1.demeter.run/api/v0`
+  and the port's key as `BLOCKFROST_PROJECT_ID`. Every endpoint below
+  answered, Lucid built against it, and a full mainnet build served every
+  page and API from it. Use one port for the server and a separate, limited
+  port for the browser, whose key is public.
 - **Test coverage before relying on it**: the scans use
   `/metadata/txs/labels/{label}`, `/addresses/{a}/transactions`,
   `/txs/{h}/utxos`, `/txs/{h}/metadata`, `/blocks/{n}`, `/epochs/latest`,
