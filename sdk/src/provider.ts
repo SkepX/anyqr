@@ -56,10 +56,12 @@ export function chainProvider(
   url: string,
   key: string,
   onFallback?: (method: string, error: unknown) => void,
+  /** Koios's root; a browser passes its server's proxy, as Koios refuses pages. */
+  koios?: string,
 ): Provider {
   return new FallbackProvider(
     new Blockfrost(url, key),
-    new Koios(koiosUrl(network)),
+    new Koios(koios ?? koiosUrl(network)),
     onFallback ?? ((method) => console.warn(`[chain] ${method}: primary failed, answered by Koios`)),
   );
 }

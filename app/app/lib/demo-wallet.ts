@@ -104,7 +104,7 @@ export async function installDemoWallets(): Promise<void> {
   for (const entry of entries) {
     const api = async () => {
       const lucid = await Lucid(
-        chainProvider(network, chainUrl ?? blockfrostUrl(network), key),
+        chainProvider(network, chainUrl ?? blockfrostUrl(network), key, undefined, `${window.location.origin}/api/koios`),
         network,
       );
       lucid.selectWallet.fromSeed(entry.seed);
