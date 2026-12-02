@@ -43,7 +43,17 @@ async function forward(req: Request, path: string[]) {
     const after = Number(upstream.headers.get("retry-after"));
     await new Promise((ok) => setTimeout(ok, after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt));
   }
-  return new Response(upstream.body, {
+  // Demeter's 429 has an empty body. Blockfrost's errors are JSON, and
+  // Lucid parses every answer: an empty one threw "Unexpected end of JSON
+  // input" from places the Koios fallback could not catch (background
+  // polls on the home page). Answer in Blockfrost's shape instead.
+  const text = await upstream.text();
+  if (!upstream.ok && !text.trim())
+    return NextResponse.json(
+      { status_code: upstream.status, error: upstream.status === 429 ? "Project Over Limit" : "Upstream Error", message: "chain provider unavailable" },
+      { status: upstream.status },
+    );
+  return new Response(text, {
     status: upstream.status,
     headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
   });
