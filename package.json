@@ -14,6 +14,7 @@
     "e2e": "node --env-file=.env scripts/e2e.mjs",
     "e2e:dispute": "node --env-file=.env scripts/e2e-dispute.mjs",
     "e2e:timeout": "node --env-file=.env scripts/e2e-timeout.mjs",
+    "e2e:self-accept": "node --env-file=.env scripts/e2e-self-accept.mjs",
     "e2e:identity": "node --env-file=.env scripts/identity-anchor.mjs",
     "e2e:all": "node --env-file=.env scripts/e2e-all.mjs",
     "e2e:attestations": "node --env-file=.env scripts/e2e-attestations.mjs",
