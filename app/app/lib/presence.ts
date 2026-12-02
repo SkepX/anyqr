@@ -38,18 +38,19 @@ export function markWatching(pkh: string): void {
 }
 
 /**
- * How many OTHER desks are watching.
+ * The OTHER desks watching, by key.
  *
- * Deliberately not filtered by whether each of them could actually take
- * the order: that needs a reputation lookup per desk, on a path a
- * merchant hits every few seconds. Counting watchers over-states
- * contention slightly, which keeps some staggering when a crowd is
- * present — the case the head start was written for.
+ * Not filtered by reputation, whether each of them could take a given
+ * order by tier: that needs a lookup per desk, on a path a merchant hits
+ * every few seconds, and over-stating contention slightly keeps some
+ * staggering when a crowd is present — the case the head start was
+ * written for. The one cheap exclusion, an order's own buyer, is made per
+ * order by the board.
  */
-export function otherWatchers(pkh: string): number {
+export function otherWatcherKeys(pkh: string): string[] {
   const now = Date.now();
-  let n = 0;
+  const out: string[] = [];
   for (const [key, at] of seen)
-    if (key !== pkh && now - at <= PRESENCE_TTL_MS) n++;
-  return n;
+    if (key !== pkh && now - at <= PRESENCE_TTL_MS) out.push(key);
+  return out;
 }

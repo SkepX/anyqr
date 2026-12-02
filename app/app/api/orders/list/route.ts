@@ -3,7 +3,7 @@ import { routeOrders } from "@qrpay/sdk";
 import { registry } from "../../../lib/registry";
 import { readOrderBook } from "../../../lib/orderbook";
 import { scoreFor } from "../../../lib/score";
-import { markWatching, otherWatchers } from "../../../lib/presence";
+import { markWatching, otherWatcherKeys } from "../../../lib/presence";
 import { claimedByOthers } from "../../../lib/order-lock";
 
 export const dynamic = "force-dynamic";
@@ -129,7 +129,8 @@ export async function GET(req: Request) {
         // The head start only earns its cost when desks are competing. On
         // an empty board it delays the buyer and buys nothing, so it is
         // switched off rather than served to an empty room.
-        const rivals = otherWatchers(pkh);
+        const watchers = otherWatcherKeys(pkh);
+        const rivals = watchers.length;
         const { score } = await scoreFor(pkh);
         // Only orders still looking for a merchant are routed. An order
         // already accepted belongs to whoever took it, and hiding it from
@@ -151,10 +152,22 @@ export async function GET(req: Request) {
           placedAt: o.placedAt ?? now,
           order: o,
         }));
-        board = routeOrders(routable, score, {
-          now,
-          ...(rivals === 0 ? { headStartMs: 0 } : {}),
-        })
+        // A rival is a desk that could take the order. The buyer cannot
+        // take their own (the escrow refuses it), so a buyer watching the
+        // board is no reason to hold their order back from anyone: with
+        // only the buyer watching, the one real merchant waited out the
+        // head start for an order no other desk could take.
+        const contested = (o: (typeof routable)[number]) =>
+          watchers.some((w) => w !== o.order.user);
+        board = [
+          ...routeOrders(routable.filter(contested), score, { now }),
+          ...routeOrders(
+            routable.filter((o) => !contested(o)),
+            score,
+            { now, headStartMs: 0 },
+          ),
+        ]
+          .sort((a, b) => b.placedAt - a.placedAt)
           .map((r) => r.order)
           .concat(open.filter((o) => o.status !== "Placed"));
         contention = rivals;
