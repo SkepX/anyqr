@@ -126,6 +126,10 @@ validator escrow(
         expect mints_nothing(tx.mint)?
         expect order.status == Placed
         expect signed_by(signers, merchant)
+        // Nobody settles their own order. One wallet on both sides moves
+        // nothing anywhere: it is a trade that exists only to be counted,
+        // and adoption here is counted from these transactions.
+        expect merchant != order.user
         // must be before accept_deadline
         expect lower_bound(tx.validity_range) < order.accept_deadline
         // An identity is required to take an order: the AID is what ties
@@ -1539,6 +1543,29 @@ test accept_fails_with_empty_aid() fail {
     t_settlement(),
     Some(order),
     t_accept(#"", 1_000_000),
+    input.output_reference,
+    t_accept_tx(order, new_order),
+  )
+}
+
+/// A buyer cannot take their own order, even signing as the merchant.
+test accept_fails_for_the_buyer_themselves() fail {
+  let order = Order { ..t_base_order(), user: t_merchant_pkh }
+  let new_order = Order {
+    ..order,
+    merchant: Some(t_merchant_pkh),
+    merchant_pubkey: t_merchant_pubkey,
+    merchant_aid: Some(t_merchant_aid),
+    max_order_usdc: Some(1_000_000),
+    status: Accepted,
+  }
+  let input = t_escrow_utxo(order)
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    t_accept(t_merchant_aid, 1_000_000),
     input.output_reference,
     t_accept_tx(order, new_order),
   )

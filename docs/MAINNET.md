@@ -21,6 +21,9 @@ old one keep settling there.
     so a USDCx order settles in USDCx.
   - The buyer picks the coin in the pay screen.
 - **Resolve burns the order token**, as every other ending does.
+- **Nobody accepts their own order.** Accept refuses a merchant key equal
+  to the buyer's, so one wallet cannot trade with itself to add counted
+  transactions.
 - **A ruling needs a threshold of resolvers.** It is a transaction one
   resolver builds and signs, naming who will co-sign. The others add their
   signatures in `/admin`, and the last signature submits it. One resolver
