@@ -3,7 +3,7 @@ import { errAsync } from "neverthrow";
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
-import { beginSpend } from "./_common.js";
+import { beginSpend, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 
 /**
@@ -52,7 +52,7 @@ export const timeoutRefund = (client: QrpayClient) => {
           );
         return fromTx(async () =>
           beginSpend(client, order, "TimeoutRefund")
-            .pay.ToAddress(p.targetAddress, { [client.usdcUnit]: order.datum.usdc_amount })
+            .pay.ToAddress(p.targetAddress, { [orderUnit(order)]: order.datum.usdc_amount })
             // The validator reads the LOWER bound: strictly after the deadline.
             .validFrom(deadline + 1000)
             .validTo(Date.now() + 5 * 60_000)

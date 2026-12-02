@@ -83,8 +83,19 @@ export const beginSpend = (
  * Every continuing branch uses this, so the token cannot be dropped by
  * forgetting it in one of them.
  */
+/**
+ * The coin THIS order locked, from its datum.
+ *
+ * Not `client.usdcUnit`, which is only the app's default: an escrow can
+ * accept several stablecoins, and the validator pays out in the order's
+ * own. Paying a USDCx order in USDM would be the right amount of the wrong
+ * coin, and refused.
+ */
+export const orderUnit = (order: StoredOrder): string =>
+  order.datum.usdc_policy + order.datum.usdc_name;
+
 export const escrowValue = (client: QrpayClient, order: StoredOrder) => ({
-  [client.usdcUnit]: order.datum.usdc_amount,
+  [orderUnit(order)]: order.datum.usdc_amount,
   [client.scriptHash + order.datum.order_id]: 1n,
 });
 

@@ -2,7 +2,7 @@ import { paymentCredentialOf } from "@lucid-evolution/lucid";
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
-import { beginSpend, feeAddress, releaseSplit, walletPkh } from "./_common.js";
+import { beginSpend, feeAddress, releaseSplit, walletPkh, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 
 /**
@@ -54,13 +54,13 @@ export const confirmAndRelease = (client: QrpayClient) => {
           const { merchantUnits, feeUnits } = releaseSplit(order);
           let tx = beginSpend(client, order, "ConfirmAndRelease").pay.ToAddress(
             p.merchantAddress,
-            { [client.usdcUnit]: merchantUnits },
+            { [orderUnit(order)]: merchantUnits },
           );
           // A zero fee gets no output — the validator does not ask for one,
           // and adding it would force a dust UTXO onto every release.
           if (feeUnits > 0n)
             tx = tx.pay.ToAddress(feeAddress(client), {
-              [client.usdcUnit]: feeUnits,
+              [orderUnit(order)]: feeUnits,
             });
           return tx
             .addSignerKey(user)

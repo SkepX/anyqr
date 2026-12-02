@@ -29,7 +29,7 @@ use qrpay/order_token.{
 use qrpay/types.{
   Accept, Accepted, Action, CancelUnaccepted, Complete, ConfirmAndRelease,
   Disputed, MarkPaid, Order, Paid, Placed, RaiseDispute, Refund, Resolve,
-  SetPaymentAddr, Settlement, TimeoutRefund,
+  SetPaymentAddr, Settlement, Stablecoin, TimeoutRefund,
 }
 
 /// The escrow, parameterised by where the protocol fee goes and the least
@@ -470,12 +470,19 @@ const t_merchant_aid: ByteArray = "EGQ3s6w4RlEz_7Y7dSc6jbVIxVhGXXnbA_01nGzVvZ2F"
 /// The deployment's settlement, matching `t_base_order`.
 fn t_settlement() -> Settlement {
   Settlement {
-    stablecoin_policy: t_usdc_policy,
-    stablecoin_name: t_usdc_name,
+    stablecoins: [
+      Stablecoin { policy: t_usdc_policy, name: t_usdc_name },
+      Stablecoin { policy: t_usdcx_policy, name: t_usdcx_name },
+    ],
     resolvers: [t_admin_pkh, t_admin2_pkh, t_admin3_pkh],
     resolver_threshold: 2,
   }
 }
+
+/// A second listed stablecoin, as USDCx sits beside USDM.
+const t_usdcx_policy: ByteArray = #"cccc"
+
+const t_usdcx_name: ByteArray = #"5553444378"
 
 fn t_escrow_addr() -> Address {
   Address { payment_credential: Script(t_escrow_hash), stake_credential: None }
@@ -2811,5 +2818,72 @@ test lock_rejects_other_resolvers_at_the_same_threshold() fail {
     Void,
     t_escrow_hash,
     t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+// ----------------------------------------------------------------------------
+// More than one stablecoin
+// ----------------------------------------------------------------------------
+
+/// Any listed coin may be locked — USDCx as readily as USDM.
+test lock_accepts_a_second_listed_stablecoin() {
+  let order = Order {
+    ..t_honest_lock(),
+    usdc_policy: t_usdcx_policy,
+    usdc_name: t_usdcx_name,
+  }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+/// A listed policy with an unlisted name is a different coin.
+test lock_rejects_a_listed_policy_under_another_name() fail {
+  let order = Order {
+    ..t_honest_lock(),
+    usdc_policy: t_usdcx_policy,
+    usdc_name: t_usdc_name,
+  }
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    t_lock_tx(order, 1, 1_500_000),
+  )
+}
+
+/// A USDCx order is paid out in USDCx: Resolve reads the order's own coin,
+/// so paying the right amount of a DIFFERENT listed coin does not count.
+test resolve_pays_in_the_order_own_coin() fail {
+  let order = Order {
+    ..t_disputed_order(),
+    usdc_policy: t_usdcx_policy,
+    usdc_name: t_usdcx_name,
+  }
+  let input = t_escrow_utxo(order)
+  let tx = Transaction {
+    ..placeholder,
+    inputs: [input],
+    mint: t_burn(order),
+    // Paid in the first listed coin, not the order's own.
+    outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
+    extra_signatories: [t_admin_pkh, t_admin2_pkh],
+    validity_range: interval.between(4_000_000, 4_500_000),
+  }
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    Resolve { to_merchant: True },
+    input.output_reference,
+    tx,
   )
 }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
-import { beginSpend, feeAddress, releaseSplit, walletPkh } from "./_common.js";
+import { beginSpend, feeAddress, releaseSplit, walletPkh, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 
 const Params = z.object({ orderId: z.string() });
@@ -17,11 +17,11 @@ export const complete = (client: QrpayClient) => {
           const { merchantUnits, feeUnits } = releaseSplit(order);
           let tx = beginSpend(client, order, "Complete").pay.ToAddress(
             merchantAddr,
-            { [client.usdcUnit]: merchantUnits },
+            { [orderUnit(order)]: merchantUnits },
           );
           if (feeUnits > 0n)
             tx = tx.pay.ToAddress(feeAddress(client), {
-              [client.usdcUnit]: feeUnits,
+              [orderUnit(order)]: feeUnits,
             });
           return tx
             .addSignerKey(merchant)

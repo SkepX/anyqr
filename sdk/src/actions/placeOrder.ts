@@ -12,6 +12,17 @@ const ParamsSchema = z.object({
   orderId: z.string().regex(/^[0-9a-f]+$/i).min(4).max(64),
   /** USDC (6dp) locked into escrow. */
   usdcAmount: z.bigint().positive(),
+  /**
+   * The coin to lock, one of the escrow's listed stablecoins. Defaults to
+   * the client's. The minting policy refuses a coin the escrow does not
+   * list.
+   */
+  stablecoin: z
+    .object({
+      policyId: z.string().regex(/^[0-9a-f]{56}$/),
+      assetName: z.string().regex(/^(?:[0-9a-f]{2}){0,32}$/),
+    })
+    .optional(),
   /** Fiat amount in smallest unit (paise). */
   fiatAmount: z.bigint().positive(),
   /** ISO/informal ccy code, e.g. "INR". */
@@ -32,14 +43,15 @@ export const placeOrder = (client: QrpayClient) => {
         const walletAddr = await lucid.wallet().address();
         const userPkh = paymentCredentialOf(walletAddr).hash;
         const now = Date.now();
+        const coin = p.stablecoin ?? client.cfg.usdc;
 
         const datum: typeof OrderDatum = {
           order_id: p.orderId.toLowerCase(),
           user: userPkh,
           merchant: null,
           merchant_pubkey: "",
-          usdc_policy: client.cfg.usdc.policyId,
-          usdc_name: client.cfg.usdc.assetName,
+          usdc_policy: coin.policyId,
+          usdc_name: coin.assetName,
           usdc_amount: p.usdcAmount,
           fiat_currency: Buffer.from(p.fiatCurrency, "utf8").toString("hex"),
           fiat_amount: p.fiatAmount,
@@ -85,7 +97,7 @@ export const placeOrder = (client: QrpayClient) => {
           .pay.ToContract(
             client.scriptAddress,
             { kind: "inline", value: Data.to(datum, OrderDatum) },
-            { [client.usdcUnit]: p.usdcAmount, [tokenUnit]: 1n },
+            { [coin.policyId + coin.assetName]: p.usdcAmount, [tokenUnit]: 1n },
           )
           // The policy reads `accept_deadline > now`, so the transaction
           // has to say when "now" is.

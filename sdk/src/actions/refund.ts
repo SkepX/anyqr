@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
-import { beginSpend, walletPkh } from "./_common.js";
+import { beginSpend, walletPkh, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 
 const Params = z.object({ orderId: z.string() });
@@ -16,7 +16,7 @@ export const refund = (client: QrpayClient) => {
           const now = Date.now();
           return beginSpend(client, order, "Refund")
             .pay.ToAddress(userAddr, {
-              [client.usdcUnit]: order.datum.usdc_amount,
+              [orderUnit(order)]: order.datum.usdc_amount,
             })
             .addSignerKey(user)
             .validFrom(Number(order.datum.complete_deadline) + 1000)

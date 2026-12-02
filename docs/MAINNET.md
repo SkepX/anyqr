@@ -8,13 +8,18 @@ setting named here is listed in `.env.example`.
 The escrow is a **new script** with a new address. Orders placed under the
 old one keep settling there.
 
-- **The stablecoin and the resolver set are pinned at deployment.**
+- **The accepted stablecoins and the resolver set are pinned at deployment.**
   - Before this, the buyer wrote both into the order. A buyer could name
     themselves the only resolver: once the merchant had paid the shop, they
     would raise a dispute and rule it in their own favour. Or they could lock
     a worthless token in the right quantity.
   - Both are now validator parameters, like the fee. An order naming
     anything else is refused when its token is minted.
+- **More than one stablecoin.** The escrow accepts a list (USDM and USDCx on
+  mainnet).
+  - Each order locks one coin, and every payout reads that order's own coin,
+    so a USDCx order settles in USDCx.
+  - The buyer picks the coin in the pay screen.
 - **Resolve burns the order token**, as every other ending does.
 - **A ruling needs a threshold of resolvers.** It is a transaction one
   resolver builds and signs, naming who will co-sign. The others add their
@@ -29,7 +34,7 @@ old one keep settling there.
 | Decision | Setting | Notes |
 |---|---|---|
 | Who resolves disputes | `RESOLVER_PKHS`, `RESOLVER_THRESHOLD` | Three people, threshold 2. Each makes their own key and sends a key hash or address, never a seed. At least one outside the team. |
-| The stablecoin | `TUSDC_POLICY_ID`, `TUSDC_ASSET_NAME` | The real USDM. Check the policy id against the issuer's own publication. |
+| The stablecoins | `STABLECOINS` | `USDM,USDCx`. Both are named by symbol and resolved to ids anyqr verified on chain (`KNOWN_STABLECOINS` in `sdk/src/settlement.ts`): USDM `c48cbb3d…47ad`, USDCx `1f3aec8b…7e34` (Circle xReserve). |
 | The fee | `PROTOCOL_FEE_BPS` | Required on mainnet, even if 0. |
 | Where the fee goes | `ADMIN_ADDRESS` | A **key** address, ideally a hardware wallet. Script addresses are refused. |
 
@@ -45,7 +50,7 @@ deployment.
    pnpm escrow:hash
    ```
 
-3. Check the network, the fee, the stablecoin and the resolvers it prints.
+3. Check the network, the fee, the stablecoins and the resolvers it prints.
 4. Set `ESCROW_SCRIPT_HASH` to the hash it shows.
 
 From then on the app and the scripts refuse to run if any setting would build
@@ -98,8 +103,11 @@ Today it goes to the admin wallet.
 
 ## 6. Smoke test after deploying
 
-1. `/api/config` reports `"network": "Mainnet"`, the resolver set at its
-   threshold, the fee, and `symbols.stable` = `USDM`.
+1. `/api/config` reports:
+   - `"network": "Mainnet"`;
+   - the resolver set at its threshold;
+   - the fee;
+   - `stablecoins` listing USDM and USDCx.
 2. Connect a mainnet wallet. The wallet menu shows no "wrong network" warning.
    A testnet wallet is refused before any transaction is built.
 3. Place a small order and complete it end to end.

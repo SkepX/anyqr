@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
 import { signerSetProblem } from "../resolution.js";
-import { beginSpend, walletPkh } from "./_common.js";
+import { beginSpend, walletPkh, orderUnit } from "./_common.js";
 import { executeTx, fromTx, parseParams } from "./_prepare.js";
 
 /** How long co-signers get by default, and at most. */
@@ -101,7 +101,7 @@ export const resolveDispute = (client: QrpayClient) => {
             [p.evidenceHash ?? "no-evidence"],
           )
             .pay.ToAddress(p.targetAddress, {
-              [client.usdcUnit]: order.datum.usdc_amount,
+              [orderUnit(order)]: order.datum.usdc_amount,
             })
             .validTo(Date.now() + p.validForMs);
           for (const k of signers) tx = tx.addSignerKey(k.toLowerCase());

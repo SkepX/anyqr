@@ -45,7 +45,8 @@ export function pickValidator(
  * disputes. Mirrors the validator's `Settlement` parameter.
  */
 export interface Settlement {
-  stablecoin: { policyId: string; assetName: string };
+  /** The coins an order may lock; each order names one. */
+  stablecoins: readonly { policyId: string; assetName: string }[];
   resolvers: { keys: readonly string[]; threshold: number };
 }
 
@@ -53,8 +54,8 @@ export interface Settlement {
  * The escrow validator, with its deploy-time parameters applied.
  *
  * The escrow is parameterised by where the protocol fee goes, the least it
- * may be, and the settlement — the stablecoin and the resolver set every
- * order must name. The audited source and the deployed script are then
+ * may be, and the settlement — the stablecoins an order may lock and the
+ * resolver set every order must name. The audited source and the deployed script are then
  * the same code. Nothing can spend or mint against it until the parameters
  * are supplied — `pickValidator` alone returns an UNAPPLIED script whose
  * hash is not the address anything lives at.
@@ -77,11 +78,16 @@ export function escrowValidator(
     );
   if (!Number.isInteger(params.minFeeBps) || params.minFeeBps < 0)
     throw new Error(`minFeeBps must be a non-negative integer, got ${params.minFeeBps}`);
-  const { stablecoin, resolvers } = params.settlement;
-  if (!/^[0-9a-f]{56}$/.test(stablecoin.policyId))
-    throw new Error("the stablecoin policy id must be 56 hex characters");
-  if (!/^(?:[0-9a-f]{2}){0,32}$/.test(stablecoin.assetName))
-    throw new Error("the stablecoin asset name must be hex, at most 32 bytes");
+  const { stablecoins, resolvers } = params.settlement;
+  if (stablecoins.length === 0) throw new Error("name at least one stablecoin");
+  for (const c of stablecoins) {
+    if (!/^[0-9a-f]{56}$/.test(c.policyId))
+      throw new Error("a stablecoin policy id must be 56 lowercase hex characters");
+    if (!/^(?:[0-9a-f]{2}){0,32}$/.test(c.assetName))
+      throw new Error("a stablecoin asset name must be lowercase hex, at most 32 bytes");
+  }
+  if (new Set(stablecoins.map((c) => c.policyId + c.assetName)).size !== stablecoins.length)
+    throw new Error("a stablecoin is listed twice");
   // The same rules the minting policy applies to every order, checked
   // here so a bad deployment fails at configuration rather than at the
   // first order anyone places.
@@ -96,7 +102,11 @@ export function escrowValidator(
     script: applyParamsToScript(v.compiledCode, [
       params.feePkh,
       BigInt(params.minFeeBps),
-      new Constr(0, [stablecoin.policyId, stablecoin.assetName, keys, BigInt(resolvers.threshold)]),
+      new Constr(0, [
+        stablecoins.map((c) => new Constr(0, [c.policyId, c.assetName])),
+        keys,
+        BigInt(resolvers.threshold),
+      ]),
     ]),
   };
 }

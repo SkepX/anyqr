@@ -9,13 +9,21 @@ use cardano/assets.{AssetName, PolicyId}
 /// lock a worthless token under the right quantity, or name themselves the
 /// sole resolver — then, once a merchant had paid the shop in real money,
 /// raise a dispute and resolve it to themselves. Pinned here, every order
-/// at this address settles in one stablecoin under one resolver set, and
-/// changing either is a new deployment at a new address.
+/// at this address settles in one of the listed stablecoins under one
+/// resolver set, and changing either is a new deployment at a new address.
 pub type Settlement {
-  stablecoin_policy: PolicyId,
-  stablecoin_name: AssetName,
+  /// The coins an order may lock. Each order names ONE of these in its
+  /// datum, and every payout reads the order's own coin, so a USDM order
+  /// settles in USDM and a USDCx order in USDCx.
+  stablecoins: List<Stablecoin>,
   resolvers: List<VerificationKeyHash>,
   resolver_threshold: Int,
+}
+
+/// A fungible token, named by its policy and asset name.
+pub type Stablecoin {
+  policy: PolicyId,
+  name: AssetName,
 }
 
 /// Lifecycle of a single escrow order.
