@@ -41,17 +41,49 @@ export interface CoinBalance {
 export async function coinBalances(address: string): Promise<CoinBalance[] | null> {
   const cfg = await fetchConfig();
   const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID;
-  const r = await fetch(`${bfBase()}/addresses/${address}`, { headers: { project_id: key ?? "" } });
+  const r = await fetch(`${bfBase()}/addresses/${address}`, { headers: { project_id: key ?? "" } }).catch(() => null);
   // An address the chain has never seen holds nothing yet.
-  const held: { unit: string; quantity: string }[] =
-    r.status === 404 ? [] : r.ok ? (((await r.json()) as { amount?: { unit: string; quantity: string }[] }).amount ?? []) : [];
-  if (!r.ok && r.status !== 404) return null;
+  const held: { unit: string; quantity: string }[] | null =
+    r?.status === 404
+      ? []
+      : r?.ok
+        ? (((await r.json()) as { amount?: { unit: string; quantity: string }[] }).amount ?? [])
+        : await heldViaKoios(address);
+  if (!held) return null;
   return cfg.stablecoins.map((c) => ({
     symbol: c.symbol,
     policyId: c.policyId,
     assetName: c.assetName,
     units: BigInt(held.find((a) => a.unit === c.policyId + c.assetName)?.quantity ?? "0"),
   }));
+}
+
+/**
+ * Koios, through this server (Koios refuses pages), for the reads above
+ * that are plain fetches rather than Lucid calls and so get no fallback
+ * from chainProvider. With Demeter over quota the balance sat at "…".
+ */
+async function koiosPost<T>(path: string, body: unknown): Promise<T | null> {
+  const r = await fetch(`${window.location.origin}/api/koios/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  return r?.ok ? ((await r.json()) as T) : null;
+}
+
+/** What an address holds, in Blockfrost's `amount` shape. */
+async function heldViaKoios(address: string): Promise<{ unit: string; quantity: string }[] | null> {
+  type Row = { utxo_set?: Array<{ asset_list?: Array<{ policy_id: string; asset_name: string | null; quantity: string }> }> };
+  const rows = await koiosPost<Row[]>("address_info", { _addresses: [address] });
+  if (!rows) return null;
+  const sum = new Map<string, bigint>();
+  for (const u of rows[0]?.utxo_set ?? [])
+    for (const a of u.asset_list ?? []) {
+      const unit = a.policy_id + (a.asset_name ?? "");
+      sum.set(unit, (sum.get(unit) ?? 0n) + BigInt(a.quantity));
+    }
+  return [...sum].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }));
 }
 
 /** Base units as a display amount, three places. */
@@ -248,6 +280,14 @@ export async function refreshWalletView(
             inputs: Array<{ tx_hash: string; output_index: number }>;
           };
           for (const inp of j.inputs) spent.add(`${inp.tx_hash}#${inp.output_index}`);
+          break;
+        }
+        const k = await koiosPost<Array<{ inputs: Array<{ tx_hash: string; tx_index: number }> }>>(
+          "tx_info",
+          { _tx_hashes: [excludeSpentByTx], _inputs: true },
+        );
+        if (k?.[0]) {
+          for (const inp of k[0].inputs) spent.add(`${inp.tx_hash}#${inp.tx_index}`);
           break;
         }
       } catch {}
