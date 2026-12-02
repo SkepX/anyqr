@@ -37,7 +37,16 @@
 		Access-Control-Allow-Origin "{http.request.header.Origin}"
 		Access-Control-Expose-Headers "*"
 	}
-	reverse_proxy agent:3901
+	reverse_proxy agent:3901 {
+		# KERIA sets its own CORS headers too. Two Access-Control-Allow-
+		# Origin values make every browser refuse the response — the
+		# signify agent then fails with a bare "Failed to fetch", while the
+		# same calls from Node, which does not enforce CORS, succeed. So
+		# upstream's are dropped and the headers above are the only ones.
+		header_down -Access-Control-Allow-Origin
+		header_down -Access-Control-Allow-Credentials
+		header_down -Access-Control-Expose-Headers
+	}
 }
 
 {$KERIA_HTTP_HOST} {
@@ -57,7 +66,12 @@
 		respond "" 204
 	}
 	header Access-Control-Allow-Origin "{http.request.header.Origin}"
-	reverse_proxy agent:3903
+	# As above: one Access-Control-Allow-Origin, not KERIA's and ours.
+	reverse_proxy agent:3903 {
+		header_down -Access-Control-Allow-Origin
+		header_down -Access-Control-Allow-Credentials
+		header_down -Access-Control-Expose-Headers
+	}
 }
 
 {$SCHEMA_HOST} {
