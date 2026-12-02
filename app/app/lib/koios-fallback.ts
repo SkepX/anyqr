@@ -14,8 +14,11 @@ import { identityScript, network } from "./server";
  * Each Blockfrost path those scans use is answered here in Blockfrost's
  * own shape, so nothing above changes. Koios has no "transactions carrying
  * this metadata label" query; it is rebuilt from the identity thread's
- * address, where every anchor, quote and reputation stamp is made.
- * KOIOS_TOKEN, when set, lifts the public rate limit.
+ * address, where the app has made every anchor, quote and reputation stamp
+ * since 1 Dec 2026. Older anchors and any made outside the thread (the
+ * scripts) are not seen while Demeter is down; the label scan stops only
+ * at a page it already knows in full, so the next scan Demeter answers
+ * adds them. KOIOS_TOKEN, when set, lifts the public rate limit.
  */
 
 interface KoiosUtxo {
