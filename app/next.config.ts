@@ -53,6 +53,16 @@ const nextConfig: NextConfig = {
     "@reclaimprotocol/zk-symmetric-crypto",
     "re2",
   ],
+  // Vercel runs Node with --no-experimental-detect-module, so a .js file
+  // is CommonJS unless a package.json says otherwise. esprima-next ships
+  // its ESM build as plain .js with no such marker; the Reclaim client
+  // imports it by name and failed to load on Vercel ("esprima-next does
+  // not provide an export named 'ArrayExpression'"), taking every dispute
+  // route down. patches/esprima-next@5.8.4.patch adds the marker; this
+  // makes sure the function ships it, which the trace alone did not.
+  outputFileTracingIncludes: {
+    "/api/**/*": ["./node_modules/.pnpm/esprima-next@*/node_modules/esprima-next/dist/esm/package.json"],
+  },
 };
 
 export default nextConfig;

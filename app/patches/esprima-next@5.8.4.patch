@@ -1,0 +1,6 @@
+diff --git a/dist/esm/package.json b/dist/esm/package.json
+new file mode 100644
+--- /dev/null
++++ b/dist/esm/package.json
+@@ -0,0 +1 @@
++{"type":"module"}
