@@ -168,10 +168,22 @@ export function inspectResolve(
  * MERGED into the existing witness set rather than replacing it: a
  * Resolve carries its redeemer and, without a reference script, the
  * validator itself in that set, and dropping either breaks it.
+ *
+ * ONLY THE SIGNATURES are taken from each co-signer's set. A wallet that
+ * returns its whole witness set — redeemers and scripts included, as the
+ * demo wallet did — would otherwise put a second copy of them in, and the
+ * node refuses the result before running anything ("DeserialiseFailure …
+ * Expected 4, but found 3"). A co-signer has nothing to add but a
+ * signature anyway.
  */
 export function withWitnesses(txCbor: string, witnessSets: readonly string[]): string {
   const tx = CML.Transaction.from_cbor_hex(txCbor);
   const ws = tx.witness_set();
-  for (const w of witnessSets) ws.add_all_witnesses(CML.TransactionWitnessSet.from_cbor_hex(w));
+  for (const w of witnessSets) {
+    const signatures = CML.TransactionWitnessSet.new();
+    const vkeys = CML.TransactionWitnessSet.from_cbor_hex(w).vkeywitnesses();
+    if (vkeys) signatures.set_vkeywitnesses(vkeys);
+    ws.add_all_witnesses(signatures);
+  }
   return CML.Transaction.new(tx.body(), ws, true, tx.auxiliary_data()).to_cbor_hex();
 }

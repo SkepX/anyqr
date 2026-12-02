@@ -141,10 +141,18 @@ export async function installDemoWallets(): Promise<void> {
           // downstream with "TransactionWitnessSet::from_bytes ...
           // expected 'Map' received 'Array'", which says nothing about
           // what is actually wrong.
+          //
+          // And only the wallet's own signatures, as a CIP-30 wallet does:
+          // the redeemers and scripts already in the transaction are not
+          // the wallet's to return, and a co-signer merging a second copy
+          // of them produced a transaction the node could not decode.
           const { CML } = await import("@lucid-evolution/lucid");
-          return CML.Transaction.from_cbor_hex(signed.toCBOR())
+          const vkeys = CML.Transaction.from_cbor_hex(signed.toCBOR())
             .witness_set()
-            .to_cbor_hex();
+            .vkeywitnesses();
+          const out = CML.TransactionWitnessSet.new();
+          if (vkeys) out.set_vkeywitnesses(vkeys);
+          return out.to_cbor_hex();
         },
         submitTx: async (tx: string) => await lucid.wallet().submitTx(tx),
         signData: async (_addr: string, payload: string) => {

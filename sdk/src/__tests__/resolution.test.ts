@@ -164,4 +164,43 @@ describe("inspectResolve", () => {
     expect(inspectResolve(full, ORDER, { policyId: POLICY, assetName: NAME }).evidenceLine).toBe("e".repeat(64));
     expect(CML.Transaction.from_cbor_hex(full).witness_set().vkeywitnesses()?.len()).toBe(1);
   });
+
+  // The demo wallet returned its whole witness set, redeemers included,
+  // and merging that put a second copy of them in: the node refused the
+  // ruling before running it ("DeserialiseFailure … Expected 4, but found
+  // 3"). Found testing /admin in Chrome.
+  it("takes only signatures from a co-signer's witness set", () => {
+    const { cbor, body } = resolveTx({});
+    const redeemers = () => {
+      const list = CML.LegacyRedeemerList.new();
+      list.add(
+        CML.LegacyRedeemer.new(
+          CML.RedeemerTag.Spend,
+          0n,
+          CML.PlutusData.new_integer(CML.BigInteger.from_str("0")),
+          CML.ExUnits.new(1_000n, 1_000n),
+        ),
+      );
+      return CML.Redeemers.new_arr_legacy_redeemer(list);
+    };
+    const tx = CML.Transaction.from_cbor_hex(cbor);
+    const own = tx.witness_set();
+    own.set_redeemers(redeemers());
+    const proposal = CML.Transaction.new(body, own, true, tx.auxiliary_data()).to_cbor_hex();
+
+    // What a wallet ignoring partialSign hands back: everything.
+    const whole = (k: CML.PrivateKey) => {
+      const ws = CML.TransactionWitnessSet.new();
+      const list = CML.VkeywitnessList.new();
+      list.add(CML.make_vkey_witness(CML.hash_transaction(body), k));
+      ws.set_vkeywitnesses(list);
+      ws.set_redeemers(redeemers());
+      return ws.to_cbor_hex();
+    };
+    const other = CML.PrivateKey.generate_ed25519();
+    const merged = CML.Transaction.from_cbor_hex(withWitnesses(proposal, [whole(signer), whole(other)]));
+    expect(merged.witness_set().vkeywitnesses()?.len()).toBe(2);
+    expect(merged.witness_set().redeemers()?.as_arr_legacy_redeemer()?.len()).toBe(1);
+    expect(txBodyHash(merged.to_cbor_hex())).toBe(txBodyHash(cbor));
+  });
 });
