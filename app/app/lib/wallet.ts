@@ -90,6 +90,11 @@ export function detectWallets(): DetectedWallet[] {
 
 const STORAGE_KEY = "qrpay:wallet";
 
+/** The wallet said no (CIP-30 APIError Refused / AccountChange), not "try later". */
+const isRefusal = (e: unknown) =>
+  [-2, -3].includes((e as { code?: number })?.code ?? 0) ||
+  /refus|denied|reject|declin/i.test(String((e as Error)?.message ?? e));
+
 export interface Connection {
   key: string; // wallet key (lace, eternl, ...)
   address: string; // bech32 base or enterprise addr
@@ -249,15 +254,30 @@ function useWalletConnectInternal(): WalletState {
           setRestoring(false);
           return;
         }
-        const enablePromise = inj.enable();
-        enabledApis.set(parsed.key, enablePromise);
-        const api = await enablePromise;
-        if (cancelled) return;
-        const net = await api.getNetworkId();
-        const addr = await getBech32Address(api, net);
-        setConn({ key: parsed.key, address: addr, networkId: net });
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
+        // A failure here is usually passing: the demo wallet reads the
+        // chain as it enables, and a busy provider made it throw. Forgetting
+        // the wallet then disconnected every later reload, in every tab, as
+        // they share this key. Try again, and forget it only when the
+        // wallet refuses.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            const enablePromise = inj.enable();
+            enabledApis.set(parsed.key, enablePromise);
+            const api = await enablePromise;
+            if (cancelled) return;
+            const net = await api.getNetworkId();
+            const addr = await getBech32Address(api, net);
+            setConn({ key: parsed.key, address: addr, networkId: net });
+            return;
+          } catch (e) {
+            enabledApis.delete(parsed.key);
+            if (isRefusal(e) || attempt >= 3) throw e;
+            await new Promise((r) => setTimeout(r, 1_500 * attempt));
+            if (cancelled) return;
+          }
+        }
+      } catch (e) {
+        if (isRefusal(e)) localStorage.removeItem(STORAGE_KEY);
       } finally {
         if (!cancelled) setRestoring(false);
       }
