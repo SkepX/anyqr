@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchConfig } from "../lib/client-sdk";
 import { KNOWN_WALLETS, shortAddr, useWalletConnect } from "../lib/wallet";
 
@@ -41,10 +41,28 @@ export function WalletButton() {
       .catch(() => {});
   }, []);
   const [open, setOpen] = useState(false);
+  // Closes on Escape and on a press anywhere else, as a menu does; it only
+  // closed on its own button before.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPress = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPress);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPress);
+    };
+  }, [open]);
 
   if (conn) {
     return (
-      <div className="relative">
+      <div className="relative" ref={rootRef}>
         <button
           onClick={() => setOpen((v) => !v)}
           className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-[color:var(--border)] bg-[color:var(--surface)] hover:bg-[color:var(--surface-alt)] text-sm"
@@ -88,7 +106,7 @@ export function WalletButton() {
   }
 
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <button
         onClick={() => setOpen((v) => !v)}
         disabled={busy}

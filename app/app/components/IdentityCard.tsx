@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { anchorMyIdentity } from "../lib/anchor";
-import { keriConfig } from "../lib/keri";
+import { keriConfig, knownAid } from "../lib/keri";
 import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { useWalletConnect } from "../lib/wallet";
 
@@ -26,15 +26,31 @@ export function IdentityCard() {
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
+  // Per wallet: this used to be one browser-wide flag, so a second wallet
+  // connected in the same browser showed "Anchored" for the first one's
+  // record, and the AID itself vanished on every reload.
+  const [pkh, setPkh] = useState<string | null>(null);
   useEffect(() => {
-    try {
-      setDismissed(localStorage.getItem("anyqr.buyer.identityDismissed") === "1");
-      const held = localStorage.getItem("anyqr.buyer.identityTx");
-      if (held) setTxHash(held);
-    } catch {
-      /* storage blocked: show the offer, it is only an offer */
-    }
-  }, []);
+    let live = true;
+    setTxHash(null);
+    setAid(null);
+    if (!conn) return;
+    void import("@lucid-evolution/lucid").then(({ paymentCredentialOf }) => {
+      if (!live) return;
+      const h = paymentCredentialOf(conn.address).hash;
+      setPkh(h);
+      try {
+        setDismissed(localStorage.getItem(`anyqr.buyer.identityDismissed.${h}`) === "1");
+        setTxHash(localStorage.getItem(`anyqr.buyer.identityTx.${h}`));
+      } catch {
+        /* storage blocked: the card offers anchoring, which is harmless */
+      }
+      setAid(knownAid("buyer", h));
+    });
+    return () => {
+      live = false;
+    };
+  }, [conn]);
 
   if (keriConfig() === null || !conn || dismissed) return null;
 
@@ -54,7 +70,7 @@ export function IdentityCard() {
       setTxHash(result.txHash);
       setAid(result.aid);
       try {
-        localStorage.setItem("anyqr.buyer.identityTx", result.txHash);
+        localStorage.setItem(`anyqr.buyer.identityTx.${pkh}`, result.txHash);
       } catch {
         /* the chain is the record; this is only so the card stops asking */
       }
@@ -68,7 +84,7 @@ export function IdentityCard() {
   const dismiss = () => {
     setDismissed(true);
     try {
-      localStorage.setItem("anyqr.buyer.identityDismissed", "1");
+      localStorage.setItem(`anyqr.buyer.identityDismissed.${pkh}`, "1");
     } catch {
       /* it will ask again next time, which is a small cost */
     }

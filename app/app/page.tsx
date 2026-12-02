@@ -1,5 +1,11 @@
 import Link from "next/link";
 import { NetworkName, StableList } from "./components/Symbols";
+import { COUNTRIES, LIVE_COUNTRIES } from "./lib/countries";
+
+/** "India and Brazil", from the corridors a buyer can pay on today. */
+const liveNames = new Intl.ListFormat("en", { type: "conjunction" }).format(
+  LIVE_COUNTRIES.map((c) => c.name),
+);
 
 /** Entrance stagger — 80ms steps, matching the 4px rhythm of the layout. */
 const stagger = (step: number) => ({ animationDelay: `${step * 80}ms` });
@@ -32,7 +38,7 @@ export default function Landing() {
               <span className="text-[color:var(--text)] font-medium">
                 p2p.foundation
               </span>{" "}
-              ($10M+ settled, 1,350+ merchants) coming soon.
+              coming soon.
             </p>
           </div>
 
@@ -43,7 +49,12 @@ export default function Landing() {
             Spend Cardano stablecoins
             <br />
             at any local QR.{" "}
-            <span className="text-[color:var(--text-muted)]">10 countries.</span>
+            <span className="text-[color:var(--text-muted)]">
+              Live in {liveNames}
+              {COUNTRIES.length > LIVE_COUNTRIES.length &&
+                `, ${COUNTRIES.length - LIVE_COUNTRIES.length} more coming`}
+              .
+            </span>
           </h1>
 
           <p
