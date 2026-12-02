@@ -20,3 +20,5 @@ architecture.txt
 # Real bank alerts collected to calibrate templates. They carry real account
 # numbers and transaction references, and must never be committed.
 .alerts/
+
+__pycache__/
