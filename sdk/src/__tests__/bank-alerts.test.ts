@@ -204,6 +204,22 @@ describe("parseAlert", () => {
     expect(parseAlert({ from: "alerts@hdfcbank.bank.in", body: credit }).ok).toBe(false);
   });
 
+  it("reads a masked VPA as masked, and never as decisive", () => {
+    const body = hdfc.sample.replace("swiggyupi@axb", "******4321@axl");
+    expect(parseAlert({ from: "alerts@hdfcbank.bank.in", body })).toMatchObject({
+      ok: true,
+      payee: "******4321@axl",
+      payeeKind: "masked-vpa",
+      strength: "supporting",
+    });
+  });
+
+  it("does not read a star inside a VPA as a mask", () => {
+    // A prover hiding bytes mid-VPA must not produce a payee at all.
+    const body = hdfc.sample.replace("swiggyupi@axb", "swig**upi@axb");
+    expect(parseAlert({ from: "alerts@hdfcbank.bank.in", body }).ok).toBe(false);
+  });
+
   it("covers every bank that has a template", () => {
     for (const b of BANKS)
       if (templatesFor(b.id).length) expect(b.senders.length, b.id).toBeGreaterThan(0);

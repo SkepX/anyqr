@@ -71,7 +71,9 @@ if (r.ok) {
   const why =
     r.payeeKind === "name"
       ? "this bank names the merchant, not the VPA, and names are shared and truncated"
-      : r.provenance === "single-source"
+      : r.payeeKind === "masked-vpa"
+        ? "the bank hid all but the last characters of the VPA"
+        : r.provenance === "single-source"
         ? "this wording is from one source only, so it is not yet trusted alone"
         : null;
 
@@ -81,7 +83,7 @@ if (r.ok) {
     Bank        ${bank?.name ?? r.bank}
     Template    ${r.template}  (${r.provenance})
     Amount      ${rupees(r.amount)}
-    Paid to     ${r.payee}  (${r.payeeKind === "vpa" ? "a VPA" : "a merchant name"})
+    Paid to     ${r.payee}  (${{ vpa: "a VPA", "masked-vpa": "a masked VPA", name: "a merchant name" }[r.payeeKind]})
     When        ${day(r.paidAt, r.precision)}
     Reference   ${r.reference}
     Strength    ${settles}${why ? `\n                because ${why}` : ""}

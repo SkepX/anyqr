@@ -133,6 +133,30 @@ export function namesAgree(a: string, b: string): boolean {
 }
 
 /**
+ * Whether a bank's masked VPA can be this VPA.
+ *
+ * HDFC masks with one star per hidden character and shows the last four:
+ * `9876544321@axl` arrives as `******4321@axl`. Checked across 28 masked
+ * alerts, the star count always equals the hidden length, so the length,
+ * the visible tail and the handle must all agree.
+ *
+ * Three agreeing parts narrow the payee to a few in ten thousand on that
+ * handle, not to one, which is why a masked proof is never decisive.
+ */
+export function maskedVpaMatches(masked: string, vpa: string): boolean {
+  const m = /^(\*+)([^*@]+)@([^*@]+)$/.exec(masked.trim().toLowerCase());
+  const v = /^([^@]+)@([^@]+)$/.exec(vpa.trim().toLowerCase());
+  if (!m || !v) return false;
+  const [, stars, tail, handle] = m;
+  const [, local, vHandle] = v;
+  return (
+    handle === vHandle &&
+    local.length === stars.length + tail.length &&
+    local.endsWith(tail)
+  );
+}
+
+/**
  * Parse "500.00", "500", "1,250.50" or "₹500" into the smallest unit.
  *
  * Returns null rather than guessing. A provider that changes its format
@@ -216,6 +240,9 @@ export function matchPaymentProof(
   if (source.payeeKind === "vpa") {
     if (f.payee.trim().toLowerCase() !== expect.payeeVpa.trim().toLowerCase())
       reasons.push(`paid ${f.payee}, but the order names ${expect.payeeVpa}`);
+  } else if (source.payeeKind === "masked-vpa") {
+    if (!maskedVpaMatches(f.payee, expect.payeeVpa))
+      reasons.push(`paid ${f.payee}, which cannot be ${expect.payeeVpa}`);
   } else if (!expect.payeeName) {
     reasons.push(
       "this bank names the merchant rather than the VPA, and the order carries no name to compare",

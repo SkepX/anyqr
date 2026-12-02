@@ -43,10 +43,12 @@ export const BANKS: readonly BankProfile[] = [
     id: "hdfc",
     name: "HDFC Bank",
     senders: ["alerts@hdfcbank.bank.in", "alerts@hdfcbank.net"],
-    providerId: null,
+    // Gmail print view of one alert; see alert-providers.ts.
+    providerId: "a3b4fa2c-7025-49f8-af66-b5b0b74c5085",
     notes:
       "alerts@hdfcbank.bank.in verified in a real inbox. alerts@hdfcbank.net " +
-      "is the legacy address, present in several independent parsers.",
+      "is the legacy address, present in several independent parsers. Both " +
+      "domains publish DMARC p=reject.",
   },
   {
     id: "icici",

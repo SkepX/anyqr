@@ -6,6 +6,7 @@ import {
   withUniquePaise,
   parseBankDate,
   namesAgree,
+  maskedVpaMatches,
   type PaymentExpectation,
 } from "../index.js";
 
@@ -302,6 +303,52 @@ describe("matchPaymentProof with a name-only bank", () => {
 
   it("reports a name-only proof as supporting, never decisive", () => {
     expect(run("ZEPTO MARKETPLACE").strength).toBe("supporting");
+  });
+});
+
+describe("maskedVpaMatches", () => {
+  it("matches on length, visible tail and handle", () => {
+    expect(maskedVpaMatches("******4321@axl", "9876544321@axl")).toBe(true);
+    expect(maskedVpaMatches("******4321@AXL", "9876544321@axl")).toBe(true);
+  });
+
+  it("refuses a different tail, handle or length", () => {
+    expect(maskedVpaMatches("******4321@axl", "9876544322@axl")).toBe(false);
+    expect(maskedVpaMatches("******4321@axl", "9876544321@ybl")).toBe(false);
+    // One star per hidden character: 6 stars cannot hide 7.
+    expect(maskedVpaMatches("******4321@axl", "98765434321@axl")).toBe(false);
+  });
+
+  it("refuses anything that is not a leading-star mask", () => {
+    expect(maskedVpaMatches("9876544321@axl", "9876544321@axl")).toBe(false);
+    expect(maskedVpaMatches("98**544321@axl", "9876544321@axl")).toBe(false);
+    expect(maskedVpaMatches("**********@axl", "9876544321@axl")).toBe(false);
+  });
+});
+
+describe("matchPaymentProof with a masked VPA", () => {
+  const order: PaymentExpectation = {
+    orderId: "o",
+    payeeVpa: "9876544321@axl",
+    fiatAmount: 19_037n,
+    notBefore: Date.parse("2026-11-26T20:00:00Z"),
+    notAfter: Date.parse("2026-11-26T22:00:00Z"),
+  };
+  const run = (payee: string) =>
+    matchPaymentProof({}, order, {
+      attestors: ["0x" + "11".repeat(20)],
+      boundTo: "ab".repeat(28),
+      usedProofIds: new Set<string>(),
+      fields: { amount: "190.37", reference: "123456789012", payee, paidAt: String(Date.UTC(2026, 10, 27)) },
+      source: { payeeKind: "masked-vpa", precision: "day", strength: "supporting" },
+    });
+
+  it("accepts the shop's VPA behind HDFC's mask", () => {
+    expect(run("******4321@axl").reasons.join(" ")).not.toMatch(/cannot be/);
+  });
+
+  it("reports a mask the shop's VPA cannot be behind", () => {
+    expect(run("******1234@axl").reasons.join(" ")).toMatch(/cannot be 9876544321@axl/);
   });
 });
 

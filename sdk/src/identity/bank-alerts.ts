@@ -39,15 +39,25 @@ import {
 } from "./banks.js";
 
 export type Provenance = "verified" | "corroborated" | "single-source";
-export type PayeeKind = "vpa" | "name";
+/** How a template names the payee. */
+export type TemplatePayee = "vpa" | "name";
+/**
+ * How one parsed alert names the payee. A "vpa" template reads as
+ * "masked-vpa" when the bank hid the VPA: HDFC shows all of a merchant's
+ * VPA but masks many others to `******4321@axl` — 28 of 50 debit alerts
+ * in the inbox this was checked against. See `maskedVpaMatches`.
+ */
+export type PayeeKind = TemplatePayee | "masked-vpa";
 
 /**
- * Whether a proof from this template can settle a dispute on its own.
+ * Whether a proof can settle a dispute on its own.
  *
- *   decisive    the payee is a VPA and the template is not single-source:
- *               a matching proof leaves the resolvers nothing to judge
+ *   decisive    the payee is a VPA shown in full and the template is not
+ *               single-source: a matching proof leaves the resolvers
+ *               nothing to judge
  *   supporting  strong evidence, but the resolvers confirm it — the payee
- *               is only a name, or the wording rests on one source
+ *               is a name or a masked VPA, or the wording rests on one
+ *               source
  */
 export type Strength = "decisive" | "supporting";
 
@@ -61,7 +71,7 @@ export interface AlertTemplate {
    * and optionally time. `account` may be captured but is never used.
    */
   pattern: RegExp;
-  payee: PayeeKind;
+  payee: TemplatePayee;
   dateFormat: BankDateFormat;
   /** Whether the alert carries a time, or only a calendar date. */
   precision: "day" | "second";
@@ -80,8 +90,15 @@ export interface AlertTemplate {
   };
 }
 
-/** A VPA: handle@psp. Used inside templates, never on its own. */
-const VPA = String.raw`[A-Za-z0-9._-]+@[A-Za-z0-9._-]+`;
+/**
+ * A VPA: handle@psp. Used inside templates, never on its own.
+ *
+ * Leading stars are allowed, and only leading ones: a masked VPA keeps its
+ * last characters. A star anywhere else is not a bank's mask — in a
+ * Reclaim proof it is a byte the prover chose to hide — and must not read
+ * as a VPA at all.
+ */
+const VPA = String.raw`\**[A-Za-z0-9._-]+@[A-Za-z0-9._-]+`;
 
 export const ALERT_TEMPLATES: readonly AlertTemplate[] = [
   {
@@ -344,18 +361,21 @@ export function parseAlert(input: { from: string; body: string }): ParsedAlert {
       paidAt = at;
     }
 
+    const payee = g.payee.trim();
+    const masked = t.payee === "vpa" && payee.startsWith("*");
     return {
       ok: true,
       bank: bank.id,
       template: t.id,
       amount: g.amount,
-      payee: g.payee.trim(),
-      payeeKind: t.payee,
+      payee,
+      payeeKind: masked ? "masked-vpa" : t.payee,
       reference: g.reference,
       paidAt,
       precision: t.precision,
       provenance: t.provenance,
-      strength: strengthOf(t),
+      // A masked VPA narrows the payee to a few in ten thousand, not one.
+      strength: masked ? "supporting" : strengthOf(t),
     };
   }
 
