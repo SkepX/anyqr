@@ -11,9 +11,11 @@ let cache: { at: number; value: IndexerResult } | null = null;
 let inflight: Promise<IndexerResult> | null = null;
 
 export async function GET(req: Request) {
+  // Bounds one scan, not the count: what earlier scans read is
+  // remembered (lib/scan-store), so this only limits a first run.
   const max = Math.min(
-    Number(new URL(req.url).searchParams.get("max") ?? 300) || 300,
-    1000,
+    Number(new URL(req.url).searchParams.get("max") ?? 20_000) || 20_000,
+    20_000,
   );
   if (cache && Date.now() - cache.at < TTL_MS)
     return NextResponse.json({ ...cache.value, cached: true });

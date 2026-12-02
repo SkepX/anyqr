@@ -179,6 +179,17 @@ describe("floors", () => {
     expect(misses).toBe(13);
   });
 
+  it("does not count an epoch that has not ended as a miss", () => {
+    const before = assessEpochs([], SCHEDULE, 671);
+    expect(before.misses).toBe(0);
+    expect(before.epochs.every((e) => e.state === "upcoming")).toBe(true);
+
+    const during = assessEpochs([], SCHEDULE, 677);
+    expect(during.misses).toBe(2);
+    expect(during.epochs.find((e) => e.epoch === 677)!.state).toBe("running");
+    expect(during.withinAllowance).toBe(true);
+  });
+
   it("meets a floor exactly at the boundary", () => {
     const { epochs } = assessEpochs(
       [

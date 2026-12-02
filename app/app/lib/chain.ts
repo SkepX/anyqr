@@ -61,10 +61,59 @@ export async function bf<T>(path: string): Promise<T | null> {
   return (await r.json()) as T;
 }
 
+/**
+ * A read whose answer never changes once it exists: a confirmed
+ * transaction's details, metadata and inputs, a block's epoch.
+ *
+ * Every scan used to fetch these afresh. The quote lookup made up to 100
+ * metadata calls on each refresh and took 30–37 seconds, sometimes failing
+ * outright; /stats took 94. A failure (null) is not kept, so a transaction
+ * not yet indexed is asked about again next time.
+ */
+const IMMUTABLE_MAX = 20_000;
+const immutable = new Map<string, unknown>();
+async function bfImmutable<T>(path: string): Promise<T | null> {
+  if (immutable.has(path)) return immutable.get(path) as T;
+  const v = await bf<T>(path);
+  if (v === null) return null;
+  if (immutable.size >= IMMUTABLE_MAX) immutable.delete(immutable.keys().next().value!);
+  immutable.set(path, v);
+  return v;
+}
+
+/**
+ * Transactions carrying anyqr's application label, newest first, across
+ * pages.
+ *
+ * Blockfrost pages this list a hundred at a time, and every caller read
+ * only the first page: past a hundred labelled transactions the identity
+ * count would have stopped growing, and older quotes and anchors would have
+ * vanished from view. Null when the first page cannot be read, so a caller
+ * can tell "nothing there" from "could not look".
+ */
+async function labelTxs(
+  max: number,
+  known?: ReadonlySet<string>,
+): Promise<Array<{ tx_hash: string }> | null> {
+  const out: Array<{ tx_hash: string }> = [];
+  for (let page = 1; out.length < max; page++) {
+    const rows = await bf<Array<{ tx_hash: string }>>(
+      `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=100&page=${page}`,
+    );
+    if (!rows) return page === 1 ? null : out;
+    out.push(...rows);
+    if (rows.length < 100) break;
+    if (known && rows.every((r) => known.has(r.tx_hash))) break;
+  }
+  return out.slice(0, max);
+}
+
 /** Transaction hashes at an address, newest first, across pages. */
 export async function addressTxs(
   address: string,
   max: number,
+  /** Stop at the first page made up entirely of these: older is known. */
+  known?: ReadonlySet<string>,
 ): Promise<string[]> {
   const out: string[] = [];
   for (let page = 1; out.length < max; page++) {
@@ -74,6 +123,7 @@ export async function addressTxs(
     if (!rows || rows.length === 0) break;
     out.push(...rows.map((r) => r.tx_hash));
     if (rows.length < PAGE) break;
+    if (known && rows.every((r) => known.has(r.tx_hash))) break;
   }
   return out.slice(0, max);
 }
@@ -82,7 +132,7 @@ export async function addressTxs(
 export async function metadataOf(
   txHash: string,
 ): Promise<Record<string, unknown> | null> {
-  const rows = await bf<Array<{ label: string; json_metadata: unknown }>>(
+  const rows = await bfImmutable<Array<{ label: string; json_metadata: unknown }>>(
     `/txs/${txHash}/metadata`,
   );
   if (!rows) return null;
@@ -102,7 +152,7 @@ export async function payersOf(
   txHash: string,
   scriptAddress: string,
 ): Promise<string[]> {
-  const u = await bf<{
+  const u = await bfImmutable<{
     inputs: Array<{ address: string; reference?: boolean }>;
   }>(`/txs/${txHash}/utxos`);
   if (!u) return [];
@@ -166,18 +216,36 @@ export async function taggedTxs(
   max: number,
   opts: { withEpoch?: boolean } = {},
 ): Promise<TaggedTx[]> {
-  const hashes = await addressTxs(scriptAddress, max);
+  return (await scanEscrowTxs(scriptAddress, max, opts)).rows;
+}
+
+/**
+ * taggedTxs, for a caller that remembers what it has already read: `known`
+ * transactions are neither listed past nor fetched again, and `examined`
+ * says which of the rest were read to a conclusion (tagged or not), so the
+ * caller can remember those too. One that could not be read yet is in
+ * neither, and is tried again next time.
+ */
+export async function scanEscrowTxs(
+  scriptAddress: string,
+  max: number,
+  opts: { withEpoch?: boolean; known?: ReadonlySet<string> } = {},
+): Promise<{ rows: TaggedTx[]; examined: string[] }> {
+  const listed = await addressTxs(scriptAddress, max, opts.known);
+  const hashes = opts.known ? listed.filter((h) => !opts.known!.has(h)) : listed;
+  const examined: string[] = [];
 
   const rows = await mapLimit(hashes, SCAN_CONCURRENCY, async (txHash) => {
     const [detail, meta] = await Promise.all([
-      bf<{ fees: string; block_time: number; block_height: number }>(
+      bfImmutable<{ fees: string; block_time: number; block_height: number }>(
         `/txs/${txHash}`,
       ),
       metadataOf(txHash),
     ]);
-    if (!detail) return null;
+    if (!detail || !meta) return null;
+    examined.push(txHash);
 
-    const msg = meta?.[String(MESSAGE_LABEL)];
+    const msg = meta[String(MESSAGE_LABEL)];
     if (!isAnyqrMessage(msg)) return null;
 
     // The epoch costs an extra round trip per transaction and only the
@@ -185,7 +253,7 @@ export async function taggedTxs(
     // so it does not pay for it.
     const [block, payers] = await Promise.all([
       opts.withEpoch
-        ? bf<{ epoch: number }>(`/blocks/${detail.block_height}`)
+        ? bfImmutable<{ epoch: number }>(`/blocks/${detail.block_height}`)
         : Promise.resolve(null),
       payersOf(txHash, scriptAddress),
     ]);
@@ -208,7 +276,7 @@ export async function taggedTxs(
     if (!row) continue;
     out.push(row);
   }
-  return out;
+  return { rows: out, examined };
 }
 
 /**
@@ -240,23 +308,48 @@ export interface IdentityScan {
 }
 
 export async function identityTxs(max: number): Promise<IdentityScan> {
-  const rows = await bf<Array<{ tx_hash: string }>>(
-    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
-  );
+  const { counted, nonConformant } = await scanIdentityTxs(max);
+  return { counted, nonConformant };
+}
+
+/** identityTxs, remembering what was read before; see scanEscrowTxs. */
+export async function scanIdentityTxs(
+  max: number,
+  known?: ReadonlySet<string>,
+): Promise<IdentityScan & { examined: string[] }> {
+  const listed = await labelTxs(max, known);
   const counted: TaggedTx[] = [];
   const nonConformant: IdentityScan["nonConformant"] = [];
-  if (!rows) return { counted, nonConformant };
+  if (!listed) return { counted, nonConformant, examined: [] };
+  const rows = known ? listed.filter((r) => !known.has(r.tx_hash)) : listed;
 
-  for (const row of rows.slice(0, max)) {
+  const read = await mapLimit(rows, SCAN_CONCURRENCY, async (row) => {
     const txHash = row.tx_hash;
     const [detail, meta] = await Promise.all([
-      bf<{ fees: string; block_time: number; block_height: number }>(
+      bfImmutable<{ fees: string; block_time: number; block_height: number }>(
         `/txs/${txHash}`,
       ),
       metadataOf(txHash),
     ]);
-    if (!detail || !meta) continue;
+    if (!detail || !meta) return null;
+    const conformant = isAnyqrMessage(meta[String(MESSAGE_LABEL)]) &&
+      checkAnchorConformance(parseIdentityMetadata(txHash, meta)).length === 0;
+    const [block, payers] = conformant
+      ? await Promise.all([
+          bfImmutable<{ epoch: number }>(`/blocks/${detail.block_height}`),
+          // An anchor is signed and paid by the identity's own wallet, so
+          // its inputs are its payers; there is no script input to filter.
+          payersOf(txHash, ""),
+        ])
+      : [null, []];
+    return { txHash, detail, meta, block, payers };
+  });
 
+  const examined: string[] = [];
+  for (const r of read) {
+    if (!r) continue;
+    const { txHash, detail, meta } = r;
+    examined.push(txHash);
     const anchored = parseIdentityMetadata(txHash, meta);
     const problems = checkAnchorConformance(anchored);
     const tagged = isAnyqrMessage(meta[String(MESSAGE_LABEL)]);
@@ -269,21 +362,18 @@ export async function identityTxs(max: number): Promise<IdentityScan> {
       continue;
     }
 
-    const block = await bf<{ epoch: number }>(`/blocks/${detail.block_height}`);
     counted.push({
       txHash,
       step: "identity",
       orderId: null,
-      epoch: block?.epoch ?? -1,
+      epoch: r.block?.epoch ?? -1,
       blockTime: detail.block_time,
       feeLovelace: detail.fees,
-      // An anchor is signed and paid by the identity's own wallet, so its
-      // inputs are its payers; there is no script input to filter out.
-      payers: await payersOf(txHash, ""),
+      payers: r.payers,
       identity: true,
     });
   }
-  return { counted, nonConformant };
+  return { counted, nonConformant, examined };
 }
 
 /**
@@ -309,9 +399,7 @@ export async function identityAnchors(
     claimKinds: string[];
   }>
 > {
-  const rows = await bf<Array<{ tx_hash: string }>>(
-    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
-  );
+  const rows = await labelTxs(max);
   // THROW, do not return empty. bf() answers null on any failure — a
   // quota refusal, a timeout, a 500 — and an empty list here is read by
   // the caller as "this desk is not anchored", which invites a merchant
@@ -326,12 +414,14 @@ export async function identityAnchors(
     blockTime: number;
     claimKinds: string[];
   }> = [];
-  for (const row of rows.slice(0, max)) {
-    const txHash = row.tx_hash;
+  const read = await mapLimit(rows, SCAN_CONCURRENCY, async (row) => {
     const [detail, meta] = await Promise.all([
-      bf<{ block_time: number }>(`/txs/${txHash}`),
-      metadataOf(txHash),
+      bfImmutable<{ block_time: number }>(`/txs/${row.tx_hash}`),
+      metadataOf(row.tx_hash),
     ]);
+    return { txHash: row.tx_hash, detail, meta };
+  });
+  for (const { txHash, detail, meta } of read) {
     if (!detail || !meta) continue;
     const anchored = parseIdentityMetadata(txHash, meta);
     // Same conformance bar as the footprint: a record that fails it is
@@ -367,14 +457,13 @@ export async function identityAnchors(
  * on chain and what a buyer may act on are different questions.
  */
 export async function quoteTxs(max: number): Promise<PublishedQuote[]> {
-  const rows = await bf<Array<{ tx_hash: string }>>(
-    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
-  );
+  const rows = await labelTxs(max);
   if (!rows) return [];
 
+  const metas = await mapLimit(rows, SCAN_CONCURRENCY, (row) => metadataOf(row.tx_hash));
   const out: PublishedQuote[] = [];
-  for (const row of rows.slice(0, max)) {
-    const meta = await metadataOf(row.tx_hash);
+  for (const [i, row] of rows.entries()) {
+    const meta = metas[i];
     if (!meta) continue;
     if (!isAnyqrMessage(meta[String(MESSAGE_LABEL)])) continue;
     const quote = parseQuoteMetadata(row.tx_hash, meta);
@@ -394,14 +483,13 @@ export async function quoteTxs(max: number): Promise<PublishedQuote[]> {
 export async function reputationTxs(
   max: number,
 ): Promise<PublishedReputation[]> {
-  const rows = await bf<Array<{ tx_hash: string }>>(
-    `/metadata/txs/labels/${ANYQR_LABEL}?order=desc&count=${Math.min(max, 100)}`,
-  );
+  const rows = await labelTxs(max);
   if (!rows) return [];
 
+  const metas = await mapLimit(rows, SCAN_CONCURRENCY, (row) => metadataOf(row.tx_hash));
   const out: PublishedReputation[] = [];
-  for (const row of rows.slice(0, max)) {
-    const meta = await metadataOf(row.tx_hash);
+  for (const [i, row] of rows.entries()) {
+    const meta = metas[i];
     if (!meta) continue;
     if (!isAnyqrMessage(meta[String(MESSAGE_LABEL)])) continue;
     const parsed = parseReputationMetadata(row.tx_hash, meta);

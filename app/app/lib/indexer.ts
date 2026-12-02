@@ -8,7 +8,8 @@ import {
   type FlowStep,
   type Integration,
 } from "@qrpay/sdk";
-import { identityTxs, pkhOf, taggedTxs } from "./chain";
+import { bf, pkhOf, scanEscrowTxs, scanIdentityTxs, type TaggedTx } from "./chain";
+import { loadScanStore, saveScanStore } from "./scan-store";
 import { footprint, ownWallets } from "./footprint";
 import { network } from "./server";
 
@@ -95,11 +96,11 @@ export interface IndexerResult {
 /**
  * Index the declared footprint.
  *
- * `max` bounds the scan: Blockfrost is paginated and rate limited, and an
- * unbounded walk would make the dashboard's first paint depend on the
- * entire history of the address.
+ * Each transaction is read once and remembered (lib/scan-store), so a scan
+ * lists only what is new and stops paging at known history. `max` still
+ * bounds one scan, for a first run against a long history.
  */
-export async function indexFootprint(max = 300): Promise<IndexerResult> {
+export async function indexFootprint(max = 20_000): Promise<IndexerResult> {
   const fp = footprint();
 
   // Own wallets are compared by payment key hash, not by address string: a
@@ -113,13 +114,34 @@ export async function indexFootprint(max = 300): Promise<IndexerResult> {
   // Two sources, because the two integrations live in different places: the
   // escrow transactions are at the script address, and identity anchors are
   // self-payments at the anchorer's own address, found by metadata label.
-  const [tagged, identity] = await Promise.all([
+  const [store, latest] = await Promise.all([
+    loadScanStore(network(), fp.escrow.scriptHash),
+    bf<{ epoch: number }>("/epochs/latest"),
+  ]);
+  const [escrowScan, identityScan] = await Promise.all([
     // The adoption report is per epoch, so this one pays for the
     // extra lookup the order board skips.
-    taggedTxs(fp.escrow.address, max, { withEpoch: true }),
-    identityTxs(max),
+    scanEscrowTxs(fp.escrow.address, max, {
+      withEpoch: true,
+      known: new Set(Object.keys(store.escrow)),
+    }),
+    scanIdentityTxs(max, new Set(Object.keys(store.identity))),
   ]);
-  const all = [...tagged, ...identity.counted];
+  const fresh = new Map(escrowScan.rows.map((t) => [t.txHash, t]));
+  for (const h of escrowScan.examined) store.escrow[h] = fresh.get(h) ?? null;
+  for (const t of identityScan.counted) store.identity[t.txHash] = { tx: t };
+  for (const n of identityScan.nonConformant) store.identity[n.txHash] = { problems: n.problems };
+  if (escrowScan.examined.length > 0 || identityScan.examined.length > 0)
+    await saveScanStore(network(), fp.escrow.scriptHash, store);
+
+  const tagged = Object.values(store.escrow).filter((t): t is TaggedTx => t !== null);
+  const counted: TaggedTx[] = [];
+  const nonConformant: Array<{ txHash: string; problems: string[] }> = [];
+  for (const [txHash, v] of Object.entries(store.identity))
+    if ("tx" in v) counted.push(v.tx);
+    else nonConformant.push({ txHash, problems: v.problems });
+  // Newest first, as the chain listed them.
+  const all = [...tagged, ...counted].sort((a, b) => b.blockTime - a.blockTime);
   const warning =
     all.length === 0
       ? "no tagged transactions found for the declared footprint"
@@ -159,9 +181,16 @@ export async function indexFootprint(max = 300): Promise<IndexerResult> {
     totals: adoption.totals,
     epochs: adoption.epochs,
     excludedOwnWalletTxs: adoption.excludedOwnWalletTxs,
-    assessment: assessEpochs(adoption.epochs, floorSchedule()),
+    // Only finished epochs can be missed. If the chain's epoch can't be
+    // read, the newest counted transaction's is a floor for it: an epoch
+    // with activity in it has certainly begun.
+    assessment: assessEpochs(
+      adoption.epochs,
+      floorSchedule(),
+      latest?.epoch ?? Math.max(-1, ...transactions.map((t) => t.epoch)),
+    ),
     transactions,
-    nonConformantAnchors: identity.nonConformant,
+    nonConformantAnchors: nonConformant,
     warning,
   };
 }

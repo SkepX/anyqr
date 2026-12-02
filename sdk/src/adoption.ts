@@ -131,14 +131,28 @@ export interface EpochAssessment {
   requiredIdentityAda: number;
   stablecoinMet: boolean;
   identityMet: boolean;
+  /**
+   * "done" once the epoch has ended, "running" while it is the chain's
+   * current one, "upcoming" before it starts. Only a done epoch can be
+   * missed.
+   */
+  state: "done" | "running" | "upcoming";
 }
 
 const LOVELACE = 1_000_000;
 
-/** Score each floored epoch against its schedule. */
+/**
+ * Score each floored epoch against its schedule.
+ *
+ * `currentEpoch` is the chain's epoch now. Without it every floored epoch
+ * is treated as finished, which is right only after the last one: /stats
+ * said "13 misses so far · past the allowance of 2" before epoch 675 had
+ * begun.
+ */
 export function assessEpochs(
   rows: readonly EpochRow[],
   schedule: readonly FloorSchedule[],
+  currentEpoch = Infinity,
 ): { epochs: EpochAssessment[]; misses: number; withinAllowance: boolean } {
   const byEpoch = new Map(rows.map((r) => [r.epoch, r]));
   const out: EpochAssessment[] = [];
@@ -156,12 +170,13 @@ export function assessEpochs(
         requiredIdentityAda: band.identityAda,
         stablecoinMet: stablecoinAda >= band.stablecoinAda,
         identityMet: identityAda >= band.identityAda,
+        state: epoch < currentEpoch ? "done" : epoch === currentEpoch ? "running" : "upcoming",
       });
     }
   }
 
   // An epoch that misses either floor is a miss: the integrations are
   // measured separately, so failing one is failing that epoch.
-  const misses = out.filter((e) => !e.stablecoinMet || !e.identityMet).length;
+  const misses = out.filter((e) => e.state === "done" && (!e.stablecoinMet || !e.identityMet)).length;
   return { epochs: out, misses, withinAllowance: misses <= ALLOWED_MISSES };
 }

@@ -33,6 +33,7 @@ interface Assessment {
     requiredIdentityAda: number;
     stablecoinMet: boolean;
     identityMet: boolean;
+    state: "done" | "running" | "upcoming";
   }>;
   misses: number;
   withinAllowance: boolean;
@@ -80,7 +81,7 @@ export default function StatsPage() {
   useEffect(() => {
     void fetchConfig().catch(() => {});
     const load = () =>
-      fetch("/api/indexer?max=300")
+      fetch("/api/indexer")
         .then(async (r) => {
           const j = await r.json();
           if (!r.ok) throw new Error(j.error ?? "indexer unavailable");
@@ -169,11 +170,11 @@ export default function StatsPage() {
 
             <h2 className="display text-xl mb-1">Per epoch, against the floors</h2>
             <p className="text-sm text-[color:var(--text-muted)] mb-3">
-              {data.assessment.misses} miss
-              {data.assessment.misses === 1 ? "" : "es"} so far ·{" "}
-              {data.assessment.withinAllowance
-                ? "within the allowance of 2"
-                : "past the allowance of 2"}
+              {data.assessment.epochs.every((e) => e.state === "upcoming")
+                ? `Starts at epoch ${data.assessment.epochs[0]?.epoch ?? "—"}.`
+                : `${data.assessment.misses} miss${data.assessment.misses === 1 ? "" : "es"} so far · ${
+                    data.assessment.withinAllowance ? "within the allowance of 2" : "past the allowance of 2"
+                  }`}
             </p>
             <div className="card mb-8 overflow-x-auto">
               <table className="w-full text-sm" style={{ minWidth: 460 }}>
@@ -205,10 +206,14 @@ export default function StatsPage() {
                         </span>
                       </td>
                       <td className="py-1.5">
-                        {e.stablecoinMet && e.identityMet ? (
+                        {e.state === "upcoming" ? (
+                          <span className="text-[color:var(--text-faint)]">not started</span>
+                        ) : e.stablecoinMet && e.identityMet ? (
                           <span className="text-[color:var(--success)]">both</span>
                         ) : e.stablecoinMet || e.identityMet ? (
                           <span className="text-[color:var(--text-muted)]">one</span>
+                        ) : e.state === "running" ? (
+                          <span className="text-[color:var(--text-muted)]">in progress</span>
                         ) : (
                           <span className="text-[color:var(--text-faint)]">—</span>
                         )}

@@ -11,6 +11,7 @@ escrow/build/
 escrow/artifacts/
 .next/
 .qrpay-registry.json
+.qrpay-scan-*.json
 .wallets/
 .claude/
 proposal.txt
