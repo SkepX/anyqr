@@ -4,7 +4,6 @@ import {
   ANYQR_LABEL,
   CIP170_LABEL,
   MESSAGE_LABEL,
-  blockfrostUrl,
   checkAnchorConformance,
   isAnyqrMessage,
   orderIdOfMessage,
@@ -16,7 +15,7 @@ import {
   type PublishedQuote,
   type PublishedReputation,
 } from "@qrpay/sdk";
-import { network } from "./server";
+import { blockfrostBase, network } from "./server";
 
 /**
  * Reading the chain.
@@ -53,7 +52,7 @@ const headers = () => ({
 });
 
 export async function bf<T>(path: string): Promise<T | null> {
-  const r = await fetch(`${blockfrostUrl(network())}${path}`, {
+  const r = await fetch(`${blockfrostBase()}${path}`, {
     headers: headers(),
     cache: "no-store",
   });
