@@ -98,9 +98,42 @@ a different escrow. On mainnet they refuse to run without the pin at all.
 5. Set `BLOB_READ_WRITE_TOKEN`. Orders, disputes and the /stats scan cache
    live in Blob; without it the app writes local files, which a serverless
    deployment loses.
-6. **Add a Vercel Firewall rate-limit rule** for `/api/*`, for example 120
-   requests a minute per IP. The routes limit themselves too, but each
-   server instance counts on its own.
+6. **Add a Vercel Firewall rate-limit rule** for `/api/*`. Preprod runs 300
+   requests a minute per IP: one merchant desk polls 40–60, and mobile
+   carriers put many people behind one address. The routes limit themselves
+   too, but each server instance counts on its own.
+
+### How production deploys
+
+anyqr.cash is the Vercel project `anyqr` in the Nucast team
+(`prj_YPivyuQuKYDiFGDaGzeONepDbvle`). **It is not connected to Git**: pushing
+`main` deploys nothing. Deploy from `app/` with the CLI:
+
+```
+cd app
+VERCEL_ORG_ID=<Nucast team id> VERCEL_PROJECT_ID=prj_YPivyuQuKYDiFGDaGzeONepDbvle \
+  npx vercel deploy --prod
+```
+
+The ids on the command line leave `app/.vercel` and `app/.env.local` alone.
+`vercel link` in `app/` would overwrite `.env.local` with the project's
+development values.
+
+Things that differ from running it locally:
+
+- Vercel installs `app/` on its own, from `app/pnpm-lock.yaml` with a frozen
+  lockfile, not through the workspace. After adding a dependency to the app,
+  run `pnpm install --lockfile-only --ignore-workspace` in `app/` and commit
+  the result, or the deploy fails at install.
+- Node runs with `--no-experimental-detect-module`: a `.js` file is CommonJS
+  unless a `package.json` says otherwise. `app/patches/esprima-next@5.8.4.patch`
+  exists for that; without it the Reclaim client cannot load and every
+  dispute route returns 500.
+- `app/.vercelignore` keeps every `.env*` file out of the upload. Production
+  settings live in the project only.
+- The team stores environment values as sensitive: `vercel env pull`
+  returns `[sensitive]` for them. Keep your own copy of any value you set,
+  `DISPUTE_RECORD_KEY` above all.
 
 ## 5. Publish the reference script (optional, saves fees)
 
