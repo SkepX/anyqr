@@ -171,7 +171,13 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const { blockfrostUrl, chainProvider } = await import("@qrpay/sdk");
   const lucid = await Lucid(
     // Demeter through the proxy, Koios whenever it fails.
-    chainProvider(cfg.network, customChainUrl() ?? blockfrostUrl(cfg.network), key),
+    chainProvider(
+      cfg.network,
+      customChainUrl() ?? blockfrostUrl(cfg.network),
+      key,
+      undefined,
+      `${window.location.origin}/api/koios`,
+    ),
     cfg.network,
   );
   // The demo wallet carries its seed on the api object. Handing it to
