@@ -28,9 +28,9 @@ old one keep settling there.
   resolver builds and signs, naming who will co-sign. The others add their
   signatures in `/admin`, and the last signature submits it. One resolver
   alone is refused on chain (checked on Preprod, `pnpm e2e:dispute`).
-- **Every ruling commits to its evidence.** The fourth line of the
-  transaction's CIP-20 tag is the SHA-256 of the evidence record the
-  resolvers saw.
+- **Every ruling says what it rested on.** The fourth line of the
+  transaction's CIP-20 tag is the SHA-256 of the merchant's verified bank
+  proof, or `no-evidence` when the resolvers ruled without one.
 
 ## 1. Decide, before configuring anything
 
@@ -95,6 +95,12 @@ a different escrow. On mainnet they refuse to run without the pin at all.
    - `ADMIN_SEED`, `RELAYER_SEED`
 4. Use a separate, rate-limited Blockfrost key for
    `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID`: the browser can read it.
+5. Set `BLOB_READ_WRITE_TOKEN`. Orders, disputes and the /stats scan cache
+   live in Blob; without it the app writes local files, which a serverless
+   deployment loses.
+6. **Add a Vercel Firewall rate-limit rule** for `/api/*`, for example 120
+   requests a minute per IP. The routes limit themselves too, but each
+   server instance counts on its own.
 
 ## 5. Publish the reference script (optional, saves fees)
 
@@ -113,7 +119,11 @@ Today it goes to the admin wallet.
    - `stablecoins` listing USDM and USDCx.
 2. Connect a mainnet wallet. The wallet menu shows no "wrong network" warning.
    A testnet wallet is refused before any transaction is built.
-3. Place a small order and complete it end to end.
+3. Place a small order and complete it end to end. The buyer's price note
+   names anyqr's fee, and the merchant's card shows what they receive
+   after it.
+4. `/stats` reads "Starts at epoch 675" until that epoch begins. Its first
+   load reads the whole history once; later loads read only what is new.
 
 ## Known gaps
 
@@ -127,6 +137,8 @@ Today it goes to the admin wallet.
   by the scripts only), so app transactions carry the script inline.
 - **Metadata label 1170 (KERI anchors) is not registered** in the CIP-10
   registry.
-- **Two routes are unauthenticated:** `/api/identity/credential` (issues desk
-  credentials) and `/api/orders/claim`. Both need rate limits before real
-  traffic.
+- **Two routes are unauthenticated by design:** `/api/identity/credential`
+  (a credential about someone else's AID grants nothing) and
+  `/api/orders/claim` (a courtesy; the chain decides who accepts). Both are
+  rate limited per instance; the firewall rule in step 4 bounds them across
+  instances.
