@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { beginSpend, walletPkh, orderUnit } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 const Params = z.object({ orderId: z.string() });
 export const refund = (client) => {
     const prepare = (raw) => parseParams(Params, raw).asyncAndThen((p) => client.findOrderById(p.orderId).andThen((order) => fromTx(async () => {
@@ -14,7 +14,7 @@ export const refund = (client) => {
             .addSignerKey(user)
             .validFrom(Number(order.datum.complete_deadline) + 1000)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2000000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 import { isQb64 } from "../identity/cesr.js";
 const Params = z.object({
     orderId: z.string(),
@@ -50,7 +50,7 @@ export const acceptOrder = (client) => {
             .addSignerKey(merchant)
             .validFrom(Date.now() - 60_000)
             .validTo(Number(order.datum.accept_deadline) - 1000)
-            .complete({ setCollateral: 2000000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };

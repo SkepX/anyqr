@@ -38,4 +38,19 @@ export { okAsync };
  * marginally more generous, never unsound.
  */
 export const VALIDITY_SLACK_MS = 180_000;
+/**
+ * Collateral for every transaction that runs a script.
+ *
+ * Lucid's default is a flat 5 ADA, gathered from at most three of the
+ * wallet's outputs. Every payout leaves a merchant a ~1.2 ADA output
+ * carrying the stablecoin, so a working merchant's ADA ends up in small
+ * pieces, and publishing a quote failed outright: "Selected 4 inputs as
+ * collateral, but max collateral inputs is 3 to cover the 5000000 Lovelace
+ * collateral" (found testing the desk in Chrome). The ledger asks for 150%
+ * of the fee, under 1 ADA here, and Lucid still takes that when it is the
+ * larger; 2 ADA keeps a wide margin and fits in fragmented wallets. Lucid
+ * evaluates the scripts before signing, so collateral is only at risk if
+ * the chain disagrees with that evaluation.
+ */
+export const COLLATERAL_LOVELACE = 2000000n;
 //# sourceMappingURL=_prepare.js.map

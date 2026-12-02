@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 /**
  * The merchant's fallback: they sent the cash and the user has gone quiet.
  *
@@ -40,7 +40,7 @@ export const markPaid = (client) => {
             .addSignerKey(signer)
             .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2000000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };

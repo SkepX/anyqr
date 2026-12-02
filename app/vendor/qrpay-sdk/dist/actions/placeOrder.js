@@ -2,7 +2,7 @@ import { Data, paymentCredentialOf } from "@lucid-evolution/lucid";
 import { z } from "zod";
 import { resolverSet } from "../client.js";
 import { OrderDatum } from "../types.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 import { feePkh } from "./_common.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 const ParamsSchema = z.object({
@@ -90,7 +90,7 @@ export const placeOrder = (client) => {
             .validTo(now + 5 * 60_000);
         return await tx
             .attachMetadata(MESSAGE_LABEL, messageMetadata("place", datum.order_id))
-            .complete();
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
     }));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };

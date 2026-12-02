@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 const Params = z.object({ orderId: z.string() });
 export const raiseDispute = (client) => {
     const prepare = (raw) => parseParams(Params, raw).asyncAndThen((p) => client.findOrderById(p.orderId).andThen((order) => fromTx(async () => {
@@ -29,7 +29,7 @@ export const raiseDispute = (client) => {
             // fails and the script crashes rather than returning false.
             .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete();
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
     })));
     const execute = (raw) => executeTx(prepare(raw));
     return { prepare, execute };
