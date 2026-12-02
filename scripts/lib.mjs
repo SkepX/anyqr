@@ -50,7 +50,7 @@ export async function mkLucid() {
   }
 
   try {
-    return await Lucid(new Blockfrost(blockfrostUrl(net), key), net);
+    return await Lucid(new Blockfrost(bfApi(), key), net);
   } catch (e) {
     // Any construction failure here means we could not read protocol
     // parameters, which is what a spent quota looks like. Falling back is
@@ -80,7 +80,8 @@ export async function withWallet(name) {
 }
 
 /** Blockfrost's API root for the configured network. */
-export const bfApi = () => blockfrostUrl(network());
+/** Blockfrost's API root, or any Blockfrost-compatible one in BLOCKFROST_URL. */
+export const bfApi = () => process.env.BLOCKFROST_URL?.trim().replace(/\/$/, "") || blockfrostUrl(network());
 
 /**
  * A wallet whose coin set is the provider's CONFIRMED view.
@@ -278,7 +279,7 @@ export async function txMetadata(txHash, { tries = 24, waitMs = 5_000 } = {}) {
 
   const fromBlockfrost = async () => {
     for (let i = 0; i < tries; i++) {
-      const r = await fetch(`${blockfrostUrl(net)}/txs/${txHash}/metadata`, {
+      const r = await fetch(`${bfApi()}/txs/${txHash}/metadata`, {
         headers: { project_id: key },
       }).catch(() => null);
       if (r?.ok) {

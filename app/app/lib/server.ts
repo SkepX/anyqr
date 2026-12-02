@@ -94,10 +94,19 @@ export function network(): Network {
   return parseNetwork(assertEnv("CARDANO_NETWORK"));
 }
 
+/**
+ * The chain API the server reads and submits through. BLOCKFROST_URL
+ * points it at any Blockfrost-compatible API, such as Demeter's: Blockfrost
+ * closes Preprod on 30 Dec 2026 and Mainnet on 31 Jan 2027.
+ */
+export function blockfrostBase(): string {
+  return process.env.BLOCKFROST_URL?.trim().replace(/\/$/, "") || blockfrostUrl(network());
+}
+
 async function mkLucid(): Promise<LucidEvolution> {
   const net = network();
   return await Lucid(
-    new Blockfrost(blockfrostUrl(net), assertEnv("BLOCKFROST_PROJECT_ID")),
+    new Blockfrost(blockfrostBase(), assertEnv("BLOCKFROST_PROJECT_ID")),
     net,
   );
 }

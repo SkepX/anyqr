@@ -100,7 +100,7 @@ export async function installDemoWallets(): Promise<void> {
   for (const entry of entries) {
     const api = async () => {
       const lucid = await Lucid(
-        new Blockfrost(blockfrostUrl(network), key),
+        new Blockfrost(process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim() || blockfrostUrl(network), key),
         network,
       );
       lucid.selectWallet.fromSeed(entry.seed);

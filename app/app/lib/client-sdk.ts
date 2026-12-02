@@ -99,6 +99,11 @@ export interface QrpayBrowserConfig {
  */
 export function bfBase(): string {
   if (!_network) throw new Error("config not loaded — call fetchConfig() first");
+  // A Blockfrost-compatible API elsewhere, such as Demeter's: Blockfrost
+  // closes Preprod on 30 Dec 2026 and Mainnet on 31 Jan 2027. A URL that
+  // carries its own key works with the project_id header ignored.
+  const custom = process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim();
+  if (custom) return custom.replace(/\/$/, "");
   // Imported lazily elsewhere; inlined here to keep this function sync.
   const host =
     _network === "Mainnet"
@@ -153,7 +158,7 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   if (!key) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
   const { blockfrostUrl } = await import("@qrpay/sdk");
   const lucid = await Lucid(
-    new Blockfrost(blockfrostUrl(cfg.network), key),
+    new Blockfrost(process.env.NEXT_PUBLIC_BLOCKFROST_URL?.trim() || blockfrostUrl(cfg.network), key),
     cfg.network,
   );
   // The demo wallet carries its seed on the api object. Handing it to

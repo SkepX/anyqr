@@ -32,6 +32,27 @@ old one keep settling there.
   transaction's CIP-20 tag is the SHA-256 of the merchant's verified bank
   proof, or `no-evidence` when the resolvers ruled without one.
 
+## 0. Blockfrost is shutting down
+
+Blockfrost entered maintenance on 1 Dec 2026 and takes no new accounts.
+**Preprod closes on 30 Dec 2026 and Mainnet on 31 Jan 2027**, in the middle
+of the floored epochs (675–687). anyqr reads and submits through it on the
+server, in the browser and in the scripts, so a mainnet launch has to move
+first.
+
+- `BLOCKFROST_URL` (server, scripts) and `NEXT_PUBLIC_BLOCKFROST_URL`
+  (browser) point everything at a Blockfrost-compatible API instead.
+- Blockfrost recommends Demeter (TxPipe): one key per network, in the
+  hostname or a `dmtr-api-key` header, paths at the root. Make an account,
+  create one Preprod and one Mainnet port for the server and a separate,
+  limited pair for the browser.
+- **Test coverage before relying on it**: the scans use
+  `/metadata/txs/labels/{label}`, `/addresses/{a}/transactions`,
+  `/txs/{h}/utxos`, `/txs/{h}/metadata`, `/blocks/{n}`, `/epochs/latest`,
+  transaction submit and `/utils/txs/evaluate`. Point a local build at the
+  new URL and run `pnpm e2e:dispute` and `/stats` before switching
+  production.
+
 ## 1. Decide, before configuring anything
 
 | Decision | Setting | Notes |
