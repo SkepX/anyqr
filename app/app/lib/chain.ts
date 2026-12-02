@@ -16,6 +16,7 @@ import {
   type PublishedReputation,
 } from "@qrpay/sdk";
 import { blockfrostBase, network } from "./server";
+import { koiosRead } from "./koios-fallback";
 
 /**
  * Reading the chain.
@@ -51,21 +52,40 @@ const headers = () => ({
   project_id: process.env.BLOCKFROST_PROJECT_ID ?? "",
 });
 
+/** After a 429 or an outage, how long to leave Demeter alone. */
+const PRIMARY_REST_MS = 60_000;
+let primaryRestingUntil = 0;
+
+/** Whether Demeter is being left alone; the browser's proxy asks too. */
+export const primaryResting = () => Date.now() < primaryRestingUntil;
+
+export function restPrimary(path: string) {
+  if (!primaryResting())
+    console.warn(`[chain] primary unavailable on ${path.split("?")[0]}; reading from Koios for a minute`);
+  primaryRestingUntil = Date.now() + PRIMARY_REST_MS;
+}
+
 export async function bf<T>(path: string): Promise<T | null> {
-  // A 429 or a gateway error is the provider asking for patience, not an
-  // answer: a cold /stats scan on Demeter's preprod port hit its quota and
-  // every read after it failed for a while. Wait briefly and ask again; a
-  // 404 and other answers come back at once.
-  for (let attempt = 0; ; attempt++) {
-    const r = await fetch(`${blockfrostBase()}${path}`, {
-      headers: headers(),
-      cache: "no-store",
-    });
-    if (r.ok) return (await r.json()) as T;
-    if (attempt >= 3 || ![429, 500, 502, 503, 504].includes(r.status)) return null;
-    const after = Number(r.headers.get("retry-after"));
-    await new Promise((ok) => setTimeout(ok, after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt));
+  // Demeter first. A 429 or gateway error is the provider asking for
+  // patience: wait briefly and ask again. If it keeps saying so, or cannot
+  // be reached, Koios answers (lib/koios-fallback) and Demeter is left
+  // alone for a minute, rather than every read waiting out its retries.
+  // A 404 is an answer and comes back at once.
+  if (!primaryResting()) {
+    for (let attempt = 0; ; attempt++) {
+      const r = await fetch(`${blockfrostBase()}${path}`, {
+        headers: headers(),
+        cache: "no-store",
+      }).catch(() => null);
+      if (r?.ok) return (await r.json()) as T;
+      if (r && ![429, 500, 502, 503, 504].includes(r.status)) return null;
+      if (attempt >= 2) break;
+      const after = Number(r?.headers.get("retry-after"));
+      await new Promise((ok) => setTimeout(ok, after > 0 ? Math.min(after, 5) * 1000 : 500 * 2 ** attempt));
+    }
+    restPrimary(path);
   }
+  return koiosRead<T>(path);
 }
 
 /**

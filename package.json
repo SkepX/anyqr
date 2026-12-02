@@ -38,5 +38,10 @@
     "ref:publish": "node --env-file=.env scripts/publish-ref-script.mjs",
     "alert:check": "node scripts/alert-check.mjs",
     "escrow:hash": "node --env-file=.env scripts/escrow-hash.mjs"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "esprima-next@5.8.4": "app/patches/esprima-next@5.8.4.patch"
+    }
   }
 }

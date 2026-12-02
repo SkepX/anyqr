@@ -162,7 +162,8 @@ export async function readOrderBook(max = 300): Promise<ChainOrder[]> {
         const cbor = place ? await datumLeftAt(place.txHash, scriptAddress) : null;
         try {
           return [orderId, cbor ? Data.from(cbor, OrderDatum) : null] as const;
-        } catch {
+        } catch (e) {
+          console.warn(`[orderbook] place datum of ${orderId.slice(0, 8)} unreadable:`, String(e).slice(0, 160));
           return [orderId, null] as const;
         }
       }),
