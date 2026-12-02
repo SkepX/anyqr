@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { OrderDatum } from "../types.js";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 
 const Params = z.object({ orderId: z.string() });
 export type RaiseDisputeParams = z.input<typeof Params>;
@@ -41,7 +41,7 @@ export const raiseDispute = (client: QrpayClient) => {
             // fails and the script crashes rather than returning false.
             .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete();
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),
     );

@@ -16,7 +16,7 @@
 import { Data } from "@lucid-evolution/lucid";
 import type { Script, SpendingValidator, UTxO } from "@lucid-evolution/lucid";
 import type { QrpayClient } from "../client.js";
-import { VALIDITY_SLACK_MS, executeTx, fromTx } from "../actions/_prepare.js";
+import { COLLATERAL_LOVELACE, VALIDITY_SLACK_MS, executeTx, fromTx } from "../actions/_prepare.js";
 import { buildIdentityRecord, identityDigest, identityMetadata } from "./anchor.js";
 import { quoteDigest, quoteMetadata } from "./quote.js";
 import { reputationDigest, reputationMetadata } from "./reputation.js";
@@ -156,7 +156,7 @@ export async function buildThreadTx(args: {
     )
     .validFrom(now - VALIDITY_SLACK_MS)
     .validTo(now + 5 * 60_000)
-    .complete({ setCollateral: 5_000_000n });
+    .complete({ setCollateral: COLLATERAL_LOVELACE });
 }
 
 export interface AnchorThroughThreadParams {

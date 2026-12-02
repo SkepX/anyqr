@@ -16,6 +16,7 @@ import {
   coinBalances,
   formatUnits,
   type CoinBalance,
+  plainTxError,
 } from "../lib/client-sdk";
 import {
   isDeadChannelError,
@@ -418,7 +419,7 @@ function PayInner() {
       setStatus("placed");
     } catch (e: unknown) {
       setStatus("error");
-      setError(String(e instanceof Error ? e.message : e));
+      setError(plainTxError(e));
     }
   };
 
@@ -728,7 +729,7 @@ function PayInner() {
       addressSentAtRef.current = Date.now();
       setAddressPushed(true);
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      setError(plainTxError(e));
     } finally {
       setPushingAddress(false);
     }
@@ -792,7 +793,7 @@ function PayInner() {
         setLocked((prev) => prev.filter((l) => l.orderId !== targetOrderId));
         setInflight((prev) => prev.filter((l) => l.orderId !== targetOrderId));
         setReclaimNote("That order was already settled.");
-      } else setError(msg);
+      } else setError(plainTxError(msg));
     } finally {
       setEscaping(null);
     }
@@ -996,7 +997,7 @@ function PayInner() {
         body: JSON.stringify({ orderId, revert: true }),
       }).catch(() => {});
       setStatus("merchant_paid");
-      setError(String(e instanceof Error ? e.message : e));
+      setError(plainTxError(e));
     }
   };
 

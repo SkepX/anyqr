@@ -23,7 +23,7 @@
  */
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
-import { executeTx, fromTx, parseParams } from "../actions/_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "../actions/_prepare.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 import { isQb64 } from "./cesr.js";
 import { assertAid } from "./aid.js";
@@ -284,7 +284,7 @@ const publish = (t: "AUTH_BEGIN" | "AUTH_END") => (client: QrpayClient) => {
             MESSAGE_LABEL,
             messageMetadata("identity") as unknown as Meta,
           )
-          .complete();
+          .complete({ setCollateral: COLLATERAL_LOVELACE });
       }),
     );
   const execute = (raw: AuthorityParams) => executeTx(prepare(raw));

@@ -17,7 +17,7 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { walletPkh } from "../actions/_common.js";
-import { executeTx, fromTx, parseParams } from "../actions/_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "../actions/_prepare.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 import { digestOf, isQb64 } from "./cesr.js";
 import { assertAid, canCarrySeal } from "./aid.js";
@@ -139,7 +139,7 @@ export const publishReputation = (client: QrpayClient) => {
             MESSAGE_LABEL,
             messageMetadata("identity") as unknown as Meta,
           )
-          .complete();
+          .complete({ setCollateral: COLLATERAL_LOVELACE });
       }),
     );
 

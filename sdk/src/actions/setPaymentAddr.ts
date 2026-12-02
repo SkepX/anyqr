@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { OrderDatum } from "../types.js";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 
 const Params = z.object({
   orderId: z.string(),
@@ -30,7 +30,7 @@ export const setPaymentAddr = (client: QrpayClient) => {
               escrowValue(client, order),
             )
             .addSignerKey(userPkh)
-            .complete();
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),
     );

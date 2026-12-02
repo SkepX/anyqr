@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
 import { beginSpend, feeAddress, releaseSplit, walletPkh, orderUnit } from "./_common.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 
 /**
  * The user confirms the fiat arrived, and the escrow pays the merchant in
@@ -66,7 +66,7 @@ export const confirmAndRelease = (client: QrpayClient) => {
             .addSignerKey(user)
             .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         });
       }),
     );

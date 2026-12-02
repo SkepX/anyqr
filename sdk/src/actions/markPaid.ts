@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { OrderDatum } from "../types.js";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 
 /**
  * The merchant's fallback: they sent the cash and the user has gone quiet.
@@ -53,7 +53,7 @@ export const markPaid = (client: QrpayClient) => {
             .addSignerKey(signer)
             .validFrom(now - VALIDITY_SLACK_MS)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),
     );

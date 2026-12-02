@@ -44,7 +44,7 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { walletPkh } from "../actions/_common.js";
-import { executeTx, fromTx, parseParams } from "../actions/_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "../actions/_prepare.js";
 import {
   ANYQR_LABEL,
   CIP170_LABEL,
@@ -277,7 +277,7 @@ export const anchorIdentity = (client: QrpayClient) => {
             MESSAGE_LABEL,
             messageMetadata("identity") as unknown as Meta,
           )
-          .complete();
+          .complete({ setCollateral: COLLATERAL_LOVELACE });
       }),
     );
 

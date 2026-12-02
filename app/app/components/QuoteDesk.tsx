@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import type { RateQuote } from "@qrpay/sdk";
-import { scanTxUrl } from "../lib/client-sdk";
+import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { keriConfig } from "../lib/keri";
 import { maxOrderUsdc, merchantProfile } from "../lib/identity";
 import { publishMyQuote } from "../lib/quote-publish";
@@ -113,7 +113,7 @@ export function QuoteDesk() {
       setTxHash(result.txHash);
       void loadMine();
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      setError(plainTxError(e));
     } finally {
       setBusy(false);
     }

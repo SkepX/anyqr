@@ -452,10 +452,27 @@ export async function unsignedCborOf(
  *  live handle (getApi probes and re-enables only if the channel died),
  *  re-select it on the Lucid instance, and re-wrap the built tx via
  *  fromTx() — which binds sign AND submit to the current wallet. */
+/**
+ * A transaction-building failure in words the person can act on.
+ *
+ * Lucid's own messages name inputs, lovelace and UTxO dumps. The ones a
+ * wallet's owner can fix are translated; anything else passes through.
+ */
+export function plainTxError(e: unknown): string {
+  const msg = String(e instanceof Error ? e.message : e);
+  if (/max collateral inputs|cover the required \d+ Lovelace collateral/i.test(msg))
+    return "Your wallet needs about 2 ADA in one place to back this transaction. Send yourself 5 ADA as a single payment, wait a minute, and try again.";
+  if (/InsufficientBalance|Insufficient (funds|input)|not enough funds/i.test(msg))
+    return "Not enough ADA in this wallet to pay the network fee. Add a few ADA and try again.";
+  return msg;
+}
+
 export async function signAndSubmitPrepared(
   client: BuiltClient,
   prepared: TxSignBuilder,
   getLiveApi: () => Promise<Cip30Api | null>,
+  /** Called once the wallet has signed, before the submit. */
+  onSigned?: () => void,
 ): Promise<string> {
   const lucid = client.cfg.lucid;
   const live = await getLiveApi();
@@ -473,6 +490,7 @@ export async function signAndSubmitPrepared(
     "wallet signature",
   );
   console.log("[submit] tx signed");
+  onSigned?.();
   // Submit through our own Blockfrost provider — the same instance the
   // tx was built against — instead of the wallet's backend. The wallet
   // submits via a different node that can lag a block behind Blockfrost

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { beginSpend, walletPkh, orderUnit } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 
 const Params = z.object({ orderId: z.string() });
 export type RefundParams = z.input<typeof Params>;
@@ -21,7 +21,7 @@ export const refund = (client: QrpayClient) => {
             .addSignerKey(user)
             .validFrom(Number(order.datum.complete_deadline) + 1000)
             .validTo(now + 5 * 60_000)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),
     );

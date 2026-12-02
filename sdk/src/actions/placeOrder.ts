@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { resolverSet } from "../client.js";
 import { OrderDatum } from "../types.js";
-import { executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
 import { feePkh } from "./_common.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 
@@ -109,7 +109,7 @@ export const placeOrder = (client: QrpayClient) => {
             MESSAGE_LABEL,
             messageMetadata("place", datum.order_id) as unknown as Meta,
           )
-          .complete();
+          .complete({ setCollateral: COLLATERAL_LOVELACE });
       }),
     );
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { OrderDatum } from "../types.js";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 import { isQb64 } from "../identity/cesr.js";
 
 const Params = z.object({
@@ -64,7 +64,7 @@ export const acceptOrder = (client: QrpayClient) => {
             .addSignerKey(merchant)
             .validFrom(Date.now() - 60_000)
             .validTo(Number(order.datum.accept_deadline) - 1000)
-            .complete({ setCollateral: 2_000_000n });
+            .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),
     );

@@ -5,7 +5,7 @@ import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
 import { signerSetProblem } from "../resolution.js";
 import { beginSpend, walletPkh, orderUnit } from "./_common.js";
-import { executeTx, fromTx, parseParams } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
 
 /** How long co-signers get by default, and at most. */
 const DEFAULT_VALID_MS = 24 * 60 * 60 * 1000;
@@ -105,7 +105,7 @@ export const resolveDispute = (client: QrpayClient) => {
             })
             .validTo(Date.now() + p.validForMs);
           for (const k of signers) tx = tx.addSignerKey(k.toLowerCase());
-          return tx.complete();
+          return tx.complete({ setCollateral: COLLATERAL_LOVELACE });
         });
       }),
     );

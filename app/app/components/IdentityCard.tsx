@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { anchorMyIdentity } from "../lib/anchor";
 import { keriConfig } from "../lib/keri";
-import { scanTxUrl } from "../lib/client-sdk";
+import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { useWalletConnect } from "../lib/wallet";
 
 /**
@@ -59,7 +59,7 @@ export function IdentityCard() {
         /* the chain is the record; this is only so the card stops asking */
       }
     } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+      setError(plainTxError(e));
     } finally {
       setBusy(false);
     }
