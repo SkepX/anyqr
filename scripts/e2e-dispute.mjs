@@ -149,6 +149,14 @@ check("disputed: the merchant is still named", disputed.datum.merchant !== null)
 check("disputed: the fee terms are untouched", Number(disputed.datum.fee_bps) === FEE_BPS);
 console.log();
 
+// Leave it frozen for the resolvers instead of ruling here: for exercising
+// /admin or `pnpm resolve` against a deployment on the same escrow.
+if (process.env.E2E_STOP_AFTER_DISPUTE) {
+  console.log(`left frozen for the resolvers: ${orderId}`);
+  console.log(`\n=== ${pass} passed, ${fail} failed ===`);
+  process.exit(fail ? 1 : 0);
+}
+
 /* -- neither party can move it ------------------------------------------ */
 const userRelease = await confirmAndRelease(
   createClient(cfg(await withFreshWallet("user"))),
