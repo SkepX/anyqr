@@ -165,6 +165,18 @@ export async function payersOf(
   ];
 }
 
+/**
+ * The inline datum a transaction left at an address, as CBOR hex: for a
+ * place transaction, the order as the buyer created it. Null when the
+ * transaction left none there, or cannot be read yet.
+ */
+export async function datumLeftAt(txHash: string, address: string): Promise<string | null> {
+  const u = await bfImmutable<{
+    outputs: Array<{ address: string; inline_datum: string | null }>;
+  }>(`/txs/${txHash}/utxos`);
+  return u?.outputs.find((o) => o.address === address && o.inline_datum)?.inline_datum ?? null;
+}
+
 export const pkhOf = (addr: string): string | null => {
   try {
     return paymentCredentialOf(addr).hash;

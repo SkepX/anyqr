@@ -18,7 +18,21 @@ function HomeInner() {
   const [tusdc, setTusdc] = useState<string | null>(null);
   // Per coin, for the breakdown under the total.
   const [coinBals, setCoinBals] = useState<CoinBalance[] | null>(null);
-  const rate = 97.65;
+  // The live rate the pay screen quotes from. This was a fixed ₹97.65,
+  // about 5% off the market, and applied to every currency.
+  const [rate, setRate] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/rates")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { rates?: Record<string, number> } | null) => {
+        if (live) setRate(d?.rates?.[ccy.code] ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [ccy.code]);
 
   // Only fetch balance when a CIP-30 wallet is connected. Reads the
   // connected wallet's own address via Blockfrost, not the server pool.
@@ -47,10 +61,13 @@ function HomeInner() {
   }, [conn]);
 
   const usdcNum = Number(tusdc ?? "0");
-  const inrValue = (usdcNum * rate).toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const localValue =
+    rate === null
+      ? null
+      : (usdcNum * rate).toLocaleString(ccy.code === "INR" ? "en-IN" : undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
 
   return (
     <main className="flex-1 flex flex-col">
@@ -98,14 +115,16 @@ function HomeInner() {
                   {coinBals.map((c) => `${c.symbol} ${formatUnits(c.units)}`).join(" · ")}
                 </div>
               )}
-              <div className="mt-2 text-sm font-mono text-[color:var(--text-muted)]">
-                ≈ {ccy.symbol}
-                {inrValue}
-                <span className="text-[color:var(--text-faint)] ml-2">
-                  @ {ccy.symbol}
-                  {rate.toFixed(2)}
-                </span>
-              </div>
+              {rate !== null && (
+                <div className="mt-2 text-sm font-mono text-[color:var(--text-muted)]">
+                  ≈ {ccy.symbol}
+                  {localValue}
+                  <span className="text-[color:var(--text-faint)] ml-2">
+                    @ {ccy.symbol}
+                    {rate.toFixed(2)}
+                  </span>
+                </div>
+              )}
             </>
           ) : (
             <div>
@@ -173,6 +192,16 @@ function NavTab({
 }
 
 
+/** How a settled order ended, in the buyer's words. */
+const OUTCOME: Record<NonNullable<RecentOrder["outcome"]>, string> = {
+  released: "paid",
+  completed: "paid",
+  cancelled: "reclaimed",
+  refunded: "refunded",
+  resolved: "ruled on",
+  "timed-out": "refunded",
+};
+
 type RecentOrder = {
   orderId: string;
   status: "Placed" | "Accepted" | "Paid" | "Disputed" | "Settled";
@@ -183,6 +212,8 @@ type RecentOrder = {
   stablecoin?: { policyId: string; assetName: string };
   paymentAddress: string | null;
   payeeName: string | null;
+  /** How a settled order ended. */
+  outcome?: "released" | "completed" | "cancelled" | "refunded" | "resolved" | "timed-out" | null;
   placedAt: number | null;
   txHash?: string | null; // current UTXO's tx (fallback for old orders)
   placeTxHash?: string | null;
@@ -270,7 +301,7 @@ function RecentOrders({
                       : "text-[color:var(--accent-strong)]"
                   }
                 >
-                  {o.status.toLowerCase()}
+                  {settled && o.outcome ? OUTCOME[o.outcome] : o.status.toLowerCase()}
                 </span>
                 {(() => {
                   const items = [

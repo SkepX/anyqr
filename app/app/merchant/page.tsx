@@ -38,7 +38,8 @@ import { DisputeProof } from "../components/DisputeProof";
 import { QuoteBoard } from "../components/QuoteBoard";
 import { QuoteDesk } from "../components/QuoteDesk";
 
-const FAIR_RATE_INR_PER_USDC = 97.65; // "fair" reference rate
+/** The spread a buyer pays over the market rate when no quote applies. */
+const DEFAULT_SPREAD = 0.02;
 
 /** The merchant-signed actions. Tracked per order so a control only ever
  *  reports its own action — see the `busy` state below. */
@@ -667,7 +668,14 @@ function MerchantInner() {
   // orders (registry entries whose UTXO is gone). We poll a per-merchant
   // endpoint that merges the two, keyed by the merchant's pkh.
   const [merchantOrders, setMerchantOrders] = useState<
-    Array<{ orderId: string; fiatAmount: string; fiatCurrency: string }>
+    Array<{
+      orderId: string;
+      fiatAmount: string;
+      fiatCurrency: string;
+      usdcAmount: string;
+      status: string;
+      outcome: string | null;
+    }>
   >([]);
   useEffect(() => {
     if (!merchantPkh) return;
@@ -687,7 +695,8 @@ function MerchantInner() {
             prev.every(
               (p, i) =>
                 p.orderId === next[i].orderId &&
-                p.fiatAmount === next[i].fiatAmount,
+                p.usdcAmount === next[i].usdcAmount &&
+                p.outcome === next[i].outcome,
             )
           ) {
             return prev;
@@ -707,13 +716,21 @@ function MerchantInner() {
     };
   }, [merchantPkh]);
 
+  // What this desk has moved and made: orders it holds now, and orders
+  // that paid it out. A refund, a reclaim or a ruling (whose direction the
+  // history does not say) earned it nothing, so none of those count. In
+  // stablecoin, which is what the merchant is paid in, rather than fiat at
+  // a fixed exchange rate as before.
   const earnings = useMemo(() => {
-    let totalFiat = 0;
-    for (const o of merchantOrders) totalFiat += Number(o.fiatAmount) / 100;
+    const counted = merchantOrders.filter((o) =>
+      o.status === "Settled" ? o.outcome === "released" || o.outcome === "completed" : true,
+    );
+    const routed = counted.reduce((a, o) => a + Number(o.usdcAmount) / 1_000_000, 0);
     return {
-      count: merchantOrders.length,
-      fiat: totalFiat,
-      spread: totalFiat * 0.02,
+      count: counted.length,
+      routed,
+      // The buyer paid the spread on top of the market rate.
+      spread: (routed * DEFAULT_SPREAD) / (1 + DEFAULT_SPREAD),
     };
   }, [merchantOrders]);
 
@@ -769,13 +786,13 @@ function MerchantInner() {
               <div>
                 <div className="eyebrow mb-1">Routed</div>
                 <div className="font-mono text-[color:var(--text)]">
-                  {fmtUsd(earnings.fiat / FAIR_RATE_INR_PER_USDC)}
+                  {fmtUsd(earnings.routed)}
                 </div>
               </div>
               <div>
                 <div className="eyebrow mb-1">Earnings 2%</div>
                 <div className="font-mono text-[color:var(--accent-strong)]">
-                  {fmtUsd(earnings.spread / FAIR_RATE_INR_PER_USDC)}
+                  {fmtUsd(earnings.spread)}
                 </div>
               </div>
             </div>

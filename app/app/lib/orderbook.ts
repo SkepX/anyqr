@@ -6,7 +6,9 @@ import {
   type OrderTxs,
 } from "@qrpay/sdk";
 import type { WireOrder } from "./wire";
-import { pkhOf, taggedTxs, type TaggedTx } from "./chain";
+import { Data } from "@lucid-evolution/lucid";
+import { OrderDatum } from "@qrpay/sdk";
+import { datumLeftAt, pkhOf, taggedTxs, type TaggedTx } from "./chain";
 import { readOnly, serverConfig, toWireOrder } from "./server";
 
 /**
@@ -147,21 +149,38 @@ export async function readOrderBook(max = 300): Promise<ChainOrder[]> {
   }
 
   // Orders whose UTxO is gone: reconstruct what we can from the history
-  // alone. The datum is no longer readable, so the amounts come from the
-  // place transaction's own record of itself — which is why the tag carries
-  // the order id.
-  for (const [orderId, events] of history) {
-    if (liveIds.has(orderId)) continue;
+  // alone. The current datum is gone, so the amounts come from the place
+  // transaction's own record of itself — the datum it left at the escrow,
+  // which never changes. Until this read it, every settled order showed
+  // ₹0: the merchant's routed and earned totals dropped to $0.00 as each
+  // trade completed, and the buyer's history lost the amounts.
+  const settledIds = [...history.keys()].filter((id) => !liveIds.has(id));
+  const placed = new Map(
+    await Promise.all(
+      settledIds.map(async (orderId) => {
+        const place = history.get(orderId)!.find((e) => e.step === "place");
+        const cbor = place ? await datumLeftAt(place.txHash, scriptAddress) : null;
+        try {
+          return [orderId, cbor ? Data.from(cbor, OrderDatum) : null] as const;
+        } catch {
+          return [orderId, null] as const;
+        }
+      }),
+    ),
+  );
+  for (const orderId of settledIds) {
+    const events = history.get(orderId)!;
+    const d = placed.get(orderId) ?? null;
     const skeleton: WireOrder = {
       orderId,
       txHash: events[0]?.txHash ?? "",
       outputIndex: 0,
-      user: "",
+      user: d?.user ?? "",
       merchant: null,
       merchantPubkey: "",
-      usdcAmount: "0",
-      fiatCurrency: "",
-      fiatAmount: "0",
+      usdcAmount: d ? d.usdc_amount.toString() : "0",
+      fiatCurrency: d ? Buffer.from(d.fiat_currency, "hex").toString("utf8") : "",
+      fiatAmount: d ? d.fiat_amount.toString() : "0",
       encryptedPaymentAddr: "",
       status: "Settled",
       acceptDeadline: 0,
@@ -171,7 +190,7 @@ export async function readOrderBook(max = 300): Promise<ChainOrder[]> {
       resolvers: [],
       resolverThreshold: 0,
       resolveDeadline: 0,
-      stablecoin: { policyId: "", assetName: "" },
+      stablecoin: d ? { policyId: d.usdc_policy, assetName: d.usdc_name } : { policyId: "", assetName: "" },
     };
     orders.push(build(skeleton, events, true));
   }
