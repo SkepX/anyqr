@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { buildClient, signAndSubmitPrepared, withTxLock } from "../lib/client-sdk";
 import { disputeState, type DisputeState } from "../lib/dispute-client";
 import {
@@ -51,6 +51,17 @@ export function DisputeStatus({
     const iv = setInterval(refresh, 20_000);
     return () => clearInterval(iv);
   }, [refresh]);
+
+  // A ruling ends the dispute as surely as a timeout refund does. Only the
+  // refund used to say so, and a buyer who reloaded after the resolvers
+  // ruled was left on "the escrow is frozen" for good.
+  const reported = useRef(false);
+  useEffect(() => {
+    if (state?.proposal?.submittedTxHash && !reported.current) {
+      reported.current = true;
+      onSettled();
+    }
+  }, [state, onSettled]);
 
   const deadline = o.resolveDeadline ?? 0;
   const timedOut = deadline > 0 && now > deadline;
