@@ -1,22 +1,20 @@
 /**
  * The ten corridors anyqr settles, and how to read a QR for each.
  *
- * HOW A RAIL IS IDENTIFIED. By the country code in tag 58, not by the
- * scheme's registered GUI. Both are present in a real payload, but the
- * country code is a single standard field every EMVCo QR carries, whereas
- * the GUIs are scheme-specific registry values. Where a GUI is
- * unambiguous and published — `br.gov.bcb.pix` for PIX — it is used as a
- * stronger signal and takes precedence; otherwise the country decides.
+ * HOW A RAIL IS IDENTIFIED. By the scheme's own GUI in the merchant-account
+ * template where we know it (`br.gov.bcb.pix`, PromptPay's AID, QR Ph's
+ * `ph.ppmi.p2m`, and so on, see `schemes.ts`). A code from a country we
+ * serve whose template we do not recognise still resolves, by the country
+ * code in tag 58, and is marked "convention" so nothing downstream treats
+ * its identifier as certain.
  *
  * A NOTE ON CONFIDENCE. The TLV layer, the CRC and the standard fields
  * (currency, amount, merchant name, country) are fully specified by EMVCo
- * and exercised by the tests. What varies per scheme is WHICH subtag of
- * the merchant-account template holds the payable identifier. The generic
- * reader below takes subtag 01 where present, which is the common
- * convention, and falls back to the template's raw value. Before a
- * corridor goes live, that extraction should be checked against real QR
- * codes from that country — `accountConfidence` says which corridors have
- * been so verified, and which are still on the generic convention.
+ * and exercised by the tests. What varies per scheme is WHICH fields of
+ * the merchant-account template name the payee. `schemes.ts` holds a rule
+ * per scheme, each checked against that scheme's documents and against
+ * real payloads. `accountConfidence` says which corridors have such a
+ * rule; a parsed code's own `confidence` says whether a rule matched it.
  */
 import {
   EMV_TAG,
@@ -28,6 +26,7 @@ import {
   tlvGet,
   type TlvField,
 } from "./emvco.js";
+import { schemePayee } from "./schemes.js";
 
 export type Rail =
   | "UPI"
@@ -71,31 +70,35 @@ export const corridorOfRail = (rail: Rail): Corridor =>
   CORRIDORS.find((c) => c.rail === rail)!;
 
 /**
- * How the payable identifier is extracted for each corridor.
+ * Whether each corridor's codes are read by a rule of their own.
  *
- * "verified" means checked against real payloads from that scheme's own
- * documentation; "convention" means the generic EMVCo reading, which is
- * correct for the schemes that follow the common subtag-01 convention and
- * needs a real sample to confirm. Surfaced rather than hidden so a
- * corridor is not launched on an unverified assumption.
+ * "verified" means `schemes.ts` (or, for UPI and DeUna, the link reader
+ * below) has a rule for the scheme, checked against its documents where
+ * they are public and against real payloads whose checksums verify.
+ * "convention" means only the generic EMVCo reading exists. The basis for
+ * each is beside it, because they are not all the same strength.
  */
 export const accountConfidence: Record<Rail, "verified" | "convention"> = {
-  UPI: "verified", // its own URI scheme, fully specified
-  PIX: "verified", // br.gov.bcb.pix, subtag 01 is the Pix key
-  QRIS: "convention",
-  VietQR: "convention",
-  PromptPay: "convention",
-  QRPh: "convention",
-  Yape: "convention",
-  Nequi: "convention",
-  DeUna: "convention",
-  MercadoPago: "convention",
+  UPI: "verified", // NPCI's own link format
+  PIX: "verified", // Banco Central do Brasil, BR Code
+  QRIS: "verified", // Bank Indonesia's SNAP API and four providers' references (ASPI's spec is not public)
+  VietQR: "verified", // NAPAS QR Code Format v1.5.2
+  PromptPay: "verified", // Bank of Thailand, Thai QR Payment
+  QRPh: "verified", // PayMongo's API reference and real codes (PPMI's spec is not public)
+  Yape: "verified", // real Yape and Plin codes (BCRP's technical note is reserved)
+  Nequi: "verified", // EASPBV industry standard v1.5, which Bre-B reuses
+  DeUna: "verified", // pagar.deuna.app links (Ecuador has published no national QR standard yet)
+  MercadoPago: "verified", // BCRA Transferencias 3.0
 };
 
 /** A QR code anyqr can act on. */
 export interface ParsedQr {
   rail: Rail;
-  /** What the merchant pays to: a Pix key, a VPA, a scheme account id. */
+  /**
+   * Who is paid: a VPA, a Pix key, a scheme's merchant number or token.
+   * Only on UPI is this enough to pay with. Elsewhere the merchant scans
+   * `raw`, the shop's own code, and this is what both sides are shown.
+   */
   paymentAddress: string;
   payeeName?: string;
   /** Amount in major units, when the QR fixes one (a dynamic QR). */
@@ -105,9 +108,25 @@ export interface ParsedQr {
   country: string;
   /** False when the QR fixes an amount — the user cannot choose one. */
   userEntersAmount: boolean;
-  /** Whether tag 63's checksum verified. Always true for UPI (no CRC). */
+  /** Whether tag 63's checksum verified. Always true for a link (UPI, DeUna): no CRC. */
   checksumValid: boolean;
-  /** How the payment address was located — see `accountConfidence`. */
+  /**
+   * How a merchant pays this shop. "address": `paymentAddress` is enough
+   * (a UPI link's VPA, which any UPI app accepts typed or rebuilt into a
+   * code). "scan": the merchant must scan `raw`, the shop's own code,
+   * because the identifier inside is not one a bank app accepts typed.
+   * Every EMVCo code is "scan", an Indian Bharat QR included.
+   */
+  payBy: "address" | "scan";
+  /**
+   * What `paymentAddress` is, in words: "Pix key", "PromptPay mobile",
+   * "acquirer and merchant ID". Absent when no scheme rule matched.
+   */
+  addressKind?: string;
+  /**
+   * How the payment address was located: "verified" when a scheme's own
+   * rule read it, "convention" when the generic reading had to.
+   */
   confidence: "verified" | "convention";
   raw: string;
 }
@@ -146,7 +165,49 @@ export function parseUpi(text: string): ParsedQr | null {
     country: "IN",
     userEntersAmount: amount === undefined,
     checksumValid: true, // UPI URIs carry no checksum
+    payBy: "address",
     confidence: accountConfidence.UPI,
+    raw: trimmed,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* DeUna: a link, not EMVCo                                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A DeUna (Banco Pichincha) code is a link,
+ * `https://pagar.deuna.app/<slug>/merchant?id=<handle>`, that the DeUna
+ * app opens when it scans it. There is nothing to read but the handle:
+ * no amount, no name, no checksum. Ecuador's central bank has announced a
+ * national QR standard and not yet published it.
+ *
+ * Only that exact host over https is accepted. The merchant is shown this
+ * link as a code to scan, so a look-alike host must not get through.
+ */
+export function parseDeuna(text: string): ParsedQr | null {
+  const trimmed = text.trim();
+  if (!/^https:\/\/pagar\.deuna\.app\//i.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "pagar.deuna.app") return null;
+  if (url.username || url.password || url.port) return null;
+  const handle = url.searchParams.get("id") || url.pathname.split("/").filter(Boolean).pop();
+  if (!handle) return null;
+  return {
+    rail: "DeUna",
+    paymentAddress: handle,
+    addressKind: "DeUna code",
+    currency: "USD",
+    country: "EC",
+    userEntersAmount: true,
+    checksumValid: true, // a link carries no checksum
+    payBy: "scan",
+    confidence: accountConfidence.DeUna,
     raw: trimmed,
   };
 }
@@ -155,38 +216,19 @@ export function parseUpi(text: string): ParsedQr | null {
 /* EMVCo rails                                                        */
 /* ------------------------------------------------------------------ */
 
-/** The GUI (subtag 00) of a merchant account template. */
-const templateGui = (template: TlvField): string | undefined => {
-  const inner = parseTlv(template.value);
-  return inner ? tlvGet(inner, "00")?.toLowerCase() : undefined;
-};
-
 /**
- * The payable identifier inside a merchant account template.
- *
- * Subtag 01 by convention across schemes — the Pix key, the scheme account
- * number. Where a template has no subtag 01 (or no parseable inner TLV at
- * all) the template's own value is the identifier.
+ * The generic reading, for a template no scheme rule recognises: subtag 01
+ * of the lowest-numbered template, or the template's own value where it
+ * has no inner TLV. Right for the schemes that follow the common
+ * convention and a guess for the rest, so its result is always marked
+ * "convention".
  */
-function accountIdentifier(template: TlvField): string | undefined {
+function conventionalIdentifier(accounts: TlvField[]): string | undefined {
+  const template = [...accounts].sort((a, b) => Number(a.tag) - Number(b.tag))[0];
+  if (!template) return undefined;
   const inner = parseTlv(template.value);
   if (!inner) return template.value || undefined;
   return tlvGet(inner, "01") ?? (template.value || undefined);
-}
-
-/**
- * Pick the template that names the payee.
- *
- * A payload can carry several — a domestic scheme and a card network, say.
- * A recognised GUI wins; otherwise the lowest-numbered template, which is
- * the convention for the primary scheme.
- */
-function primaryAccount(fields: TlvField[]): TlvField | null {
-  const accounts = merchantAccounts(fields);
-  if (!accounts.length) return null;
-  const pix = accounts.find((a) => templateGui(a) === "br.gov.bcb.pix");
-  if (pix) return pix;
-  return [...accounts].sort((a, b) => Number(a.tag) - Number(b.tag))[0];
 }
 
 export function parseEmvco(text: string): ParsedQr | null {
@@ -199,20 +241,20 @@ export function parseEmvco(text: string): ParsedQr | null {
   if (tlvGet(fields, EMV_TAG.FORMAT) !== "01") return null;
 
   const country = tlvGet(fields, EMV_TAG.COUNTRY)?.toUpperCase();
-  const account = primaryAccount(fields);
-  if (!account) return null;
-  const paymentAddress = accountIdentifier(account);
-  if (!paymentAddress) return null;
+  const accounts = merchantAccounts(fields);
+  if (!accounts.length) return null;
 
-  // PIX identifies itself unambiguously; otherwise the country decides.
-  const gui = templateGui(account);
-  const corridor =
-    gui === "br.gov.bcb.pix"
-      ? corridorOfRail("PIX")
-      : country
-        ? corridorOfCountry(country)
-        : null;
+  // A scheme that names itself decides the rail and where its payee is;
+  // otherwise the country decides the rail and the generic reading applies.
+  const known = schemePayee(accounts, country);
+  const corridor = known
+    ? corridorOfRail(known.rail)
+    : country
+      ? corridorOfCountry(country)
+      : null;
   if (!corridor) return null;
+  const paymentAddress = known?.address ?? conventionalIdentifier(accounts);
+  if (!paymentAddress) return null;
 
   // Tag 53 is authoritative where present; otherwise the corridor's own
   // currency. A code we do not settle is a refusal, not a guess.
@@ -220,6 +262,7 @@ export function parseEmvco(text: string): ParsedQr | null {
   const currency = numeric ? alphaCurrency(numeric) : corridor.currency;
   if (!currency) return null;
 
+  const name = tlvGet(fields, EMV_TAG.MERCHANT_NAME) || undefined;
   const amountStr = tlvGet(fields, EMV_TAG.AMOUNT);
   const amount =
     amountStr && Number.isFinite(Number(amountStr)) && Number(amountStr) > 0
@@ -229,13 +272,16 @@ export function parseEmvco(text: string): ParsedQr | null {
   return {
     rail: corridor.rail,
     paymentAddress,
-    payeeName: tlvGet(fields, EMV_TAG.MERCHANT_NAME) || undefined,
+    // A scheme's filler ("YAPERO" on every personal Yape code) is not a name.
+    payeeName: known?.placeholderNames?.includes(name ?? "") ? undefined : name,
     amount,
     currency,
     country: corridor.country,
     userEntersAmount: amount === undefined,
     checksumValid: crcValid(payload),
-    confidence: accountConfidence[corridor.rail],
+    payBy: "scan",
+    addressKind: known?.kind,
+    confidence: known ? "verified" : "convention",
     raw: payload,
   };
 }
@@ -249,5 +295,5 @@ export function parseEmvco(text: string): ParsedQr | null {
  * which the scanner treats as "keep looking" rather than an error.
  */
 export function parseQr(text: string): ParsedQr | null {
-  return parseUpi(text) ?? parseEmvco(text);
+  return parseUpi(text) ?? parseDeuna(text) ?? parseEmvco(text);
 }
