@@ -35,7 +35,7 @@ bank do.
 | Philippines | QR Ph merchant codes (`ph.ppmi.p2m`) and InstaPay person codes (`com.p2pqrpay`) | Acquirer BIC and merchant ID; bank BIC and account | PayMongo's API reference and published codes. PPMI's field specification is not public. |
 | Peru | Yape (tag 39) and Plin codes | The code's token | Published codes only. BCRP's technical note is reserved. |
 | Colombia | Bre-B keys and merchant codes on the EASPBV industry standard | The Bre-B key, else the merchant code | "Campos QR Code EMVCo" v1.5 (ACH Colombia, Redeban, Credibanco) |
-| Ecuador | DeUna links (`https://pagar.deuna.app/…`) | The link's handle | Four payment providers' references |
+| Ecuador | DeUna links (`https://pagar.deuna.app/…`) | The link's handle | Three payment providers' references and DeUna's own API collection |
 | Argentina | Transferencias 3.0 codes from any acquirer (Mercado Pago, MODO, Naranja X…) | The shop's CBU or CVU when the code carries one, else its CUIT | BCRA Com. "A" 6425 and the CIMPRA bulletins |
 
 A code from one of these countries that none of the rules recognises still
@@ -51,14 +51,16 @@ means soles, and a code read generically could do the same.
   countries' codes.
 - **Peru.** The formats above are the pre-standard ones. BCRP's Circular
   0028-2026 brings in a common "Estándar QR Perú" between mid-2027 and
-  April 2028; the rules will need revisiting then. Izipay and Niubiz
-  merchant codes are read generically.
+  April 2028; the rules will need revisiting then. Izipay's merchant codes
+  are read generically, and no Niubiz code was found to test with.
 - **Ecuador.** There is no published national QR standard yet (the central
-  bank has announced one). Only DeUna links are recognised. A DeUna link
-  made by a payment provider for one checkout expires in minutes; a shop's
-  printed sticker is what this corridor is for.
+  bank has announced one). Only DeUna links are recognised. The samples are
+  links a payment provider makes for one checkout, which expire in minutes.
+  That a shop's printed DeUna sticker carries the same kind of link is
+  likely, and was not confirmed from any source.
 - **Colombia.** Nequi's older in-app codes (`bancadigital-…`) are not EMVCo
-  and are not read. Nequi's Bre-B codes are.
+  and are not read. Bre-B codes are read whichever bank or wallet issued
+  them, though no sample labelled as Nequi's was found to test with.
 - **Argentina.** Mercado Pago's older link codes (`https://mpago.la/…`) are
   not read; its interoperable codes are.
 - **Vietnam.** VNPAY's own codes (AID `A000000775`) are read generically.
