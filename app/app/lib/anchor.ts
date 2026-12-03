@@ -115,6 +115,6 @@ export async function anchorMyIdentity(
   });
 
   if (sealedAt === null)
-    throw new Error("anchored without a seal — refusing to report a sequence");
+    throw new Error("anchored without a seal: refusing to report a sequence");
   return { txHash, aid, sequence: sealedAt };
 }

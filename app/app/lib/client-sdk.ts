@@ -141,7 +141,7 @@ function customChainUrl(): string | null {
 }
 
 export function bfBase(): string {
-  if (!_network) throw new Error("config not loaded — call fetchConfig() first");
+  if (!_network) throw new Error("config not loaded: call fetchConfig() first");
   // A Blockfrost-compatible API elsewhere, such as Demeter's: Blockfrost
   // closes Preprod on 30 Dec 2026 and Mainnet on 31 Jan 2027. A URL that
   // carries its own key works with the project_id header ignored.
@@ -236,7 +236,7 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
   const ada = Number(lovelace) / 1e6;
   if (ada < minFreeAda)
     throw new Error(
-      `Wallet has only ${ada.toFixed(2)} ${cfg.symbols.ada}. This action needs about ${minFreeAda}+ ${cfg.symbols.ada} free for network fees${minFreeAda >= 8 ? ` and 2 ${cfg.symbols.ada} collateral` : ""} — top up and retry.`,
+      `Wallet has only ${ada.toFixed(2)} ${cfg.symbols.ada}. This action needs about ${minFreeAda}+ ${cfg.symbols.ada} free for network fees${minFreeAda >= 8 ? ` and 2 ${cfg.symbols.ada} collateral` : ""}. Top up and retry.`,
     );
   return createClient({
     lucid,
@@ -308,7 +308,7 @@ export async function refreshWalletView(
     } catch (e) {
       if (attempt >= 3)
         throw new Error(
-          "Couldn't fetch your wallet's confirmed coins (chain API busy) — wait a few seconds and retry.",
+          "Couldn't fetch your wallet's confirmed coins (chain API busy). Wait a few seconds and retry.",
         );
       await new Promise((r) => setTimeout(r, 2_000));
     }

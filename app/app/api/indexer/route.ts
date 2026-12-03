@@ -31,7 +31,7 @@ export async function GET(req: Request) {
       return NextResponse.json({
         ...cache.value,
         cached: true,
-        warning: "serving a cached scan — the chain could not be read",
+        warning: "serving a cached scan: the chain could not be read",
       });
     return NextResponse.json(
       { error: String(e instanceof Error ? e.message : e) },

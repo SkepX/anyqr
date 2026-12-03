@@ -31,7 +31,7 @@ function ScanInner() {
         return;
       }
       if (!parsed.checksumValid) {
-        setError("That code's checksum failed — it may have scanned wrong. Try again.");
+        setError("That code's checksum failed. It may have scanned wrong. Try again.");
         return;
       }
       const qs = new URLSearchParams({

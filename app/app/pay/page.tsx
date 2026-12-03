@@ -279,7 +279,7 @@ function PayInner() {
           if (!live) return;
           setRates(null);
           setRateError(
-            "Can't reach an exchange rate right now — try again in a moment.",
+            "Can't reach an exchange rate right now. Try again in a moment.",
           );
         });
     load();
@@ -347,7 +347,7 @@ function PayInner() {
     return BigInt(quote.maxOrderUsdc) >= quoted.usdcUnits;
   }, [quote, quoted]);
 
-  const usdcAmt = quoted ? formatUsdc(quoted.usdcUnits).slice(0, -3) : "—";
+  const usdcAmt = quoted ? formatUsdc(quoted.usdcUnits).slice(0, -3) : "…";
 
   /** One line explaining the spread, so the price is never unexplained. */
   const feeNote = feeBps ? ` Plus anyqr's ${(feeBps / 100).toFixed(2)}% fee.` : "";
@@ -356,8 +356,8 @@ function PayInner() {
     : (quotedByMerchant
       ? `Best merchant quote: ${((quote!.spreadBps) / 100).toFixed(2)}% over the market rate.`
       : quote
-        ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant quotes orders this large (the largest is ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
-        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate — no merchant has quoted this corridor yet.`) + feeNote;
+        ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate. No merchant quotes orders this large (the largest is ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
+        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate. No merchant has quoted this corridor yet.`) + feeNote;
 
   const pay = async () => {
     if (fiatAmt <= 0) {
@@ -391,7 +391,7 @@ function PayInner() {
       if (!conn) throw new Error("Connect a wallet first");
       if (!quoted)
         throw new Error(
-          rateError ?? "No exchange rate yet — wait a moment and try again.",
+          rateError ?? "No exchange rate yet. Wait a moment and try again.",
         );
       const usdcUnits = quoted.usdcUnits;
       // Minor units are NOT always hundredths: dong and rupiah are quoted
@@ -715,10 +715,10 @@ function PayInner() {
    */
   type Escape = "cancel" | "dispute" | "refund";
   const ESCAPE_DONE: Record<Escape, string> = {
-    cancel: "Reclaimed ✓ — your funds are on their way back to your wallet.",
+    cancel: "Reclaimed ✓ Your funds are on their way back to your wallet.",
     dispute:
-      "Disputed ✓ — the escrow is frozen. Neither side can move it until an admin rules on it.",
-    refund: "Refunded ✓ — your funds are on their way back to your wallet.",
+      "Disputed ✓ The escrow is frozen. Neither side can move it until an admin rules on it.",
+    refund: "Refunded ✓ Your funds are on their way back to your wallet.",
   };
   /** The merchant's ECIES key, once they have accepted. */
   const [merchantPubkey, setMerchantPubkey] = useState<string | null>(null);
@@ -1096,13 +1096,13 @@ function PayInner() {
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-sm text-[color:var(--text-muted)]">
                       {ccy.symbol}
-                      {(Number(o.fiatAmount) / 100).toFixed(2)} —{" "}
+                      {(Number(o.fiatAmount) / 100).toFixed(2)} ·{" "}
                       {frozen
-                        ? "disputed — frozen until the resolvers rule"
+                        ? "disputed, frozen until the resolvers rule"
                         : o.status === "Paid"
-                          ? "merchant says they paid you — confirm it"
+                          ? "merchant says they paid you, confirm it"
                           : o.merchantPaid
-                            ? "merchant says they paid you — confirm it"
+                            ? "merchant says they paid you, confirm it"
                             : o.status === "Accepted"
                               ? "merchant accepted, paying you now"
                               : "waiting for a merchant"}
@@ -1171,7 +1171,7 @@ function PayInner() {
                 <span className="text-sm text-[color:var(--text-muted)]">
                   {ccy.symbol}
                   {(Number(l.fiatAmount) / 100).toFixed(2)} (
-                  {(Number(l.usdcAmount) / 1_000_000).toFixed(3)} <CoinSymbol coin={l.stablecoin} />) — no
+                  {(Number(l.usdcAmount) / 1_000_000).toFixed(3)} <CoinSymbol coin={l.stablecoin} />): no
                   merchant accepted in time
                 </span>
                 <button
@@ -1522,14 +1522,14 @@ function PayStatus(props: {
         return {
           icon: <Warn />,
           title: "No merchant picked this up",
-          sub: `The 10-minute accept window passed. Your ${coinSym} is still locked in escrow — reclaim it below, then try again.`,
+          sub: `The 10-minute accept window passed. Your ${coinSym} is still locked in escrow. Reclaim it below, then try again.`,
         };
       case "reclaimed":
         return { icon: <Check />, title: `${coinSym} reclaimed`, sub: "Funds are back in your wallet." };
       case "disputed":
         return {
           icon: <Hourglass />,
-          title: "Disputed — the escrow is frozen",
+          title: "Disputed: the escrow is frozen",
           sub: "Neither you nor the merchant can move it now. The resolvers decide who gets it.",
         };
       case "resolved":
@@ -1606,7 +1606,7 @@ function PayStatus(props: {
       {status === "confirming" && (
         <div className="mb-4 p-3 rounded border border-[color:var(--border)] text-sm text-[color:var(--text-muted)]">
           Waiting for your wallet&apos;s signature. If no wallet window
-          appeared, click your wallet&apos;s icon in the Chrome toolbar —
+          appeared, click your wallet&apos;s icon in the Chrome toolbar:
           the request is waiting there.
         </div>
       )}
@@ -1637,7 +1637,7 @@ function PayStatus(props: {
               ? "Freezing the escrow…"
               : confirmFreeze
                 ? "Tap again to freeze the escrow for the resolvers"
-                : "No — I never got the money"}
+                : "No, I never got the money"}
           </button>
         </div>
       )}

@@ -113,7 +113,7 @@ export default function ResolversPage() {
         <p className="text-sm text-[color:var(--text-muted)] mb-8 max-w-prose">
           Each order names its resolvers and how many must agree. One proposes a ruling and signs
           it; the others review the same evidence and co-sign. The escrow can only go to the buyer
-          or the merchant, in full — that is enforced on chain, so the question here is who was
+          or the merchant, in full. That is enforced on chain, so the question here is who was
           right.
         </p>
 
@@ -293,8 +293,8 @@ function DisputeCard({
             {proof.matches ? "✓ Matches this order" : "⚠ Recorded, but doesn't match this order"}
             {proof.matches &&
               (proof.strength === "decisive"
-                ? " — the bank names the shop's full UPI ID"
-                : " — supporting: confirm it before paying the merchant")}
+                ? ": the bank names the shop's full UPI ID"
+                : ". Supporting evidence: confirm it before paying the merchant")}
           </span>
         )}
         {proof?.state === "verified" && (
@@ -315,7 +315,7 @@ function DisputeCard({
 
         {proposal?.submittedTxHash ? (
           <p role="status" className="text-[color:var(--success)]">
-            Ruled for the {proposal.toMerchant ? "merchant" : "buyer"} —{" "}
+            Ruled for the {proposal.toMerchant ? "merchant" : "buyer"}:{" "}
             <a href={scanTxUrl(proposal.submittedTxHash) ?? undefined} target="_blank" rel="noopener noreferrer" className="underline font-mono">
               {proposal.submittedTxHash.slice(0, 12)}…
             </a>
@@ -374,7 +374,7 @@ function DisputeCard({
               {needed > 0 && (
                 <div className="text-xs">
                   <div className="text-[color:var(--text-muted)] mb-1">
-                    Who co-signs ({needed} needed) — the transaction names them, and only they can complete it:
+                    Who co-signs ({needed} needed). The transaction names them, and only they can complete it:
                   </div>
                   {others.map((k) => (
                     <label key={k} className="flex items-center gap-1 font-mono">

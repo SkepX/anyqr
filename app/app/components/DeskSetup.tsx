@@ -400,7 +400,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
 
       {storageBlocked && (
         <div className="text-sm text-[color:var(--warning)] mb-3">
-          This browser won&rsquo;t let us store your keys — a private window
+          This browser won&rsquo;t let us store your keys: a private window
           blocks it. You can&rsquo;t accept orders without them.
         </div>
       )}
@@ -457,7 +457,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
             <strong>
               {(Number(standing.maxOrderUsdc) / 1_000_000).toFixed(0)}
             </strong>
-            . Setting more than that is allowed — the ceiling is your own
+            . Setting more than that is allowed: the ceiling is your own
             declaration, not a limit the chain derives.
           </>
         )}
@@ -497,7 +497,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
           </div>
           <div className="text-xs text-[color:var(--text-muted)] mt-1.5 max-w-prose">
             Computed from your counterparties&rsquo; signed attestations, not
-            stored anywhere — anyone can recompute it and get the same
+            stored anywhere. Anyone can recompute it and get the same
             number. A trade arbitration finds against you takes it to zero.
           </div>
         </div>
@@ -522,7 +522,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
               rel="noopener noreferrer"
               className="text-xs underline text-[color:var(--success)]"
             >
-              Anchored ✓ — view on chain
+              Anchored ✓ · view on chain
             </a>
           ) : !aid ? (
             // The identity has not been resolved in this browser, so we
@@ -538,7 +538,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
                 {settingUp ? "Setting up…" : "Set up my identity"}
               </button>
               <span className="text-xs text-[color:var(--text-muted)]">
-                One wallet signature, no fee. Creates your KERI identity — the one your orders, quotes
+                One wallet signature, no fee. Creates your KERI identity, the one your orders, quotes
                 and anchor all carry.
               </span>
             </div>
@@ -587,7 +587,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
             )}
             {admissionState && admissionState.admitted && !admissionState.enforced && (
               <div className="text-xs mb-2 text-[color:var(--text-faint)]">
-                Admission is advisory on Preprod — a desk with no proof can
+                Admission is advisory on Preprod: a desk with no proof can
                 still accept here. It is enforced on Mainnet.
               </div>
             )}
@@ -632,7 +632,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
             <div className="text-xs text-[color:var(--text-muted)] mb-2 max-w-prose">
               {anchorTx
                 ? "Already anchored. New proofs are carried by your next anchor."
-                : "Optional. A proof from another venue — trades you have already settled, an account you control — raises what buyers can see about you. Only its hash is published."}
+                : "Optional. A proof from another venue (trades you have already settled, an account you control) raises what buyers can see about you. Only its hash is published."}
             </div>
             <ul className="space-y-3">
               {PROVIDERS.map((p) => {

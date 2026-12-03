@@ -171,7 +171,7 @@ export default function StatsPage() {
             <h2 className="display text-xl mb-1">Per epoch, against the floors</h2>
             <p className="text-sm text-[color:var(--text-muted)] mb-3">
               {data.assessment.epochs.every((e) => e.state === "upcoming")
-                ? `Starts at epoch ${data.assessment.epochs[0]?.epoch ?? "—"}.`
+                ? `Starts at epoch ${data.assessment.epochs[0]?.epoch ?? "?"}.`
                 : `${data.assessment.misses} miss${data.assessment.misses === 1 ? "" : "es"} so far · ${
                     data.assessment.withinAllowance ? "within the allowance of 2" : "past the allowance of 2"
                   }`}
@@ -215,7 +215,7 @@ export default function StatsPage() {
                         ) : e.state === "running" ? (
                           <span className="text-[color:var(--text-muted)]">in progress</span>
                         ) : (
-                          <span className="text-[color:var(--text-faint)]">—</span>
+                          <span className="text-[color:var(--text-faint)]">none</span>
                         )}
                       </td>
                     </tr>
@@ -272,7 +272,7 @@ export default function StatsPage() {
                     </a>
                   </span>
                   <span className="text-[color:var(--text-muted)]">
-                    {t.step ?? "—"} · {t.integration} · epoch {t.epoch} · ₳
+                    {t.step ?? "other"} · {t.integration} · epoch {t.epoch} · ₳
                     {ada(t.feeLovelace)}
                     {t.ownWallet && (
                       <span className="text-[color:var(--warning)]">

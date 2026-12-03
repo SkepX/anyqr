@@ -97,7 +97,7 @@ export function DisputeProof({
     try {
       setStep("Connecting to your wallet…");
       const api = await getApi();
-      if (!api) throw new Error("Wallet unavailable — reconnect it and try again.");
+      if (!api) throw new Error("Wallet unavailable. Reconnect it and try again.");
       if (!o.encryptedPaymentAddr)
         throw new Error("This order never received the shop's address, so there's no payment to prove.");
       setStep("Confirm in your wallet that it's you…");
@@ -177,7 +177,7 @@ export function DisputeProof({
       {proof.state === "none" && (
         <p className="text-sm text-[color:var(--text-muted)]">
           The buyer disputed this order. Show the resolvers your bank&apos;s UPI alert for this
-          payment — it&apos;s read from your Gmail through Reclaim, and only the amount, the shop,
+          payment. It&apos;s read from your Gmail through Reclaim, and only the amount, the shop,
           the date and the UPI reference are revealed.
         </p>
       )}
@@ -198,7 +198,7 @@ export function DisputeProof({
             </a>
             {waitingSince && now - waitingSince > 30_000 && (
               <span className="text-[color:var(--text-muted)]">
-                Still waiting for Reclaim. If you closed the tab, reopen it — or wait for it to
+                Still waiting for Reclaim. If you closed the tab, reopen it, or wait for it to
                 expire and try again.
               </span>
             )}
@@ -210,7 +210,7 @@ export function DisputeProof({
         <div role="status" className="text-sm">
           {proof.matches ? (
             <p className="text-[color:var(--success)]">
-              ✓ Proof recorded — your payment matches this order.
+              ✓ Proof recorded. Your payment matches this order.
             </p>
           ) : (
             <p className="text-[color:var(--warning)]">
