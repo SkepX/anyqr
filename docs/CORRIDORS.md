@@ -71,12 +71,14 @@ means soles, and a code read generically could do the same.
 
 ## Checked end to end
 
-On Preprod, with test wallets, two whole orders that were not Indian: one
-from a pasted QRIS code (rupiah, which also has no minor unit) and one from
-the longest sample here, a 483-character Colombian code. Each went through
-the picker, the pay screen, accept, the encrypted hand-off and release. At
-the merchant's desk the QR on screen was decoded and compared, character
-for character, with the code the buyer had scanned.
+On Preprod, with test wallets, three whole orders that were not Indian:
+from a QRIS code (rupiah, which also has no minor unit), from a QR Ph
+merchant code, and from the longest sample here, a 483-character Colombian
+code. Each went through the picker, the pay screen, accept, the encrypted
+hand-off and release. At the merchant's desk the QR on screen was decoded
+and compared, character for character, with the code the buyer had scanned.
+A sample code from each of the other countries was taken as far as the pay
+screen.
 
 The check stops where the merchant's bank app begins: no real payment was
 made to a shop in these countries as part of it. That takes a merchant with

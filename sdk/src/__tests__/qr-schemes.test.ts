@@ -525,6 +525,30 @@ describe("codes no scheme rule recognises", () => {
   });
 });
 
+describe("Pix, a dynamic code", () => {
+  // Built by hand from the BR Code manual's layout (a dynamic code carries
+  // no key: subtag 25 is where the bank app fetches the charge), not copied
+  // from a published payload.
+  const tlv = (tag: string, value: string) => `${tag}${String(value.length).padStart(2, "0")}${value}`;
+  const payload = withCrc(
+    tlv("00", "01") +
+      tlv("01", "12") +
+      tlv("26", tlv("00", "br.gov.bcb.pix") + tlv("25", "pix.example.com/qr/v2/abc123")) +
+      tlv("52", "0000") +
+      tlv("53", "986") +
+      tlv("58", "BR") +
+      tlv("59", "Padaria"),
+  );
+
+  it("names the payment link, and is still paid by scanning the code", () => {
+    const q = parseQr(payload)!;
+    expect(q.rail).toBe("PIX");
+    expect(q.paymentAddress).toBe("pix.example.com/qr/v2/abc123");
+    expect(q.addressKind).toBe("Pix payment link");
+    expect(q.payBy).toBe("scan");
+  });
+});
+
 describe("how each kind of code is paid", () => {
   it("a UPI link is paid by its address", () => {
     expect(parseQr("upi://pay?pa=shop@upi&pn=Shop")!.payBy).toBe("address");
