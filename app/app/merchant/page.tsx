@@ -302,7 +302,7 @@ function MerchantInner() {
     if (kind === "accept" && order.acceptDeadline < Date.now() + 30_000) {
       if (!silent)
         setError(
-          "This order's accept window has expired — it will disappear shortly. Ask the buyer to place a fresh one.",
+          "This order's accept window has expired. It will disappear shortly. Ask the buyer to place a fresh one.",
         );
       return;
     }
@@ -379,7 +379,7 @@ function MerchantInner() {
           // as identity use.
           if (!keriConfig())
             throw new Error(
-              "Identity isn't configured on this server (NEXT_PUBLIC_KERIA_URL). Orders must name a KERI identity — locally, run pnpm keria:up.",
+              "Identity isn't configured on this server (NEXT_PUBLIC_KERIA_URL). Orders must name a KERI identity. Locally, run pnpm keria:up.",
             );
           const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
           const merchantAid = await walletAid(
@@ -565,7 +565,7 @@ function MerchantInner() {
     // Every attempt failed — revert so the buyer isn't left waiting on a
     // flag that never landed.
     seed(before?.merchantPaid ?? null);
-    setError("Couldn't record ‘I’ve paid’ — check your connection and press once more.");
+    setError("Couldn't record ‘I’ve paid’. Check your connection and press once more.");
   };
 
   // Merge optimistic accepts with authoritative on-chain data
@@ -812,7 +812,7 @@ function MerchantInner() {
         {awaitingSignature && (
           <div className="card mb-4 text-sm">
             Waiting for your wallet&apos;s signature. If no wallet window
-            appeared, click your wallet&apos;s icon in the browser toolbar —
+            appeared, click your wallet&apos;s icon in the browser toolbar:
             the request is waiting there.
           </div>
         )}
@@ -840,7 +840,7 @@ function MerchantInner() {
             refreshed should know that, rather than read it as current. */}
         {staleMs > 0 && (
           <div className="text-xs text-[color:var(--warning)] mb-3">
-            Could not reach the chain just now — showing the board from{" "}
+            Could not reach the chain just now. Showing the board from{" "}
             {Math.round(staleMs / 1000)}s ago. Retrying.
           </div>
         )}
@@ -856,7 +856,7 @@ function MerchantInner() {
                       // back from this one. Saying otherwise would have a
                       // merchant waiting for orders that are not coming.
                       "Nothing incoming right now. You are the only desk watching, so anything placed reaches you straight away."
-                    : `Nothing for this desk yet. ${contention} other desk${contention === 1 ? " is" : "s are"} watching, and new orders go to desks with more settled trades first — this one reaches you within a couple of minutes, or sooner as your record grows.`
+                    : `Nothing for this desk yet. ${contention} other desk${contention === 1 ? " is" : "s are"} watching, and new orders go to desks with more settled trades first. This one reaches you within a couple of minutes, or sooner as your record grows.`
               }
             />
           )}
@@ -900,7 +900,7 @@ function MerchantInner() {
 
         <Section title="Marked paid, waiting out the window" count={paid.length}>
           {paid.length === 0 && (
-            <EmptyRow text="A buyer who confirms releases your stablecoins straight away — nothing lands here unless they go quiet." />
+            <EmptyRow text="A buyer who confirms releases your stablecoins straight away. Nothing lands here unless they go quiet." />
           )}
           {paid.map((o) => (
             <OrderRow key={o.orderId} o={o}>
@@ -929,7 +929,7 @@ function MerchantInner() {
             <Fragment key={o.orderId}>
               <OrderRow o={o}>
                 <span className="text-xs text-[color:var(--text-muted)]">
-                  Frozen — the resolvers decide. Neither side can move it.
+                  Frozen. The resolvers decide. Neither side can move it.
                 </span>
               </OrderRow>
               {conn && <DisputeProof o={o} address={conn.address} getApi={getApi} />}
@@ -972,7 +972,7 @@ function MerchantOnboarding() {
         <Step
           n={4}
           title="Get paid the moment they confirm"
-          body="When the buyer confirms the cash arrived, that same transaction pays you — no claim step, no waiting window. If they go quiet, you mark it paid yourself and claim after a 15 minute dispute window."
+          body="When the buyer confirms the cash arrived, that same transaction pays you: no claim step, no waiting window. If they go quiet, you mark it paid yourself and claim after a 15 minute dispute window."
         />
       </ol>
 
@@ -1221,7 +1221,7 @@ function PayCard({
         if (!live) return;
         setAddress(null);
         setAddressError(
-          "Couldn't decrypt the shop's address — it wasn't encrypted to this device's key. Don't pay this order.",
+          "Couldn't decrypt the shop's address. It wasn't encrypted to this device's key. Don't pay this order.",
         );
       });
     return () => {

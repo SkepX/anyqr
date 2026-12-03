@@ -96,6 +96,6 @@ export async function publishMyQuote(
   });
 
   if (sealedAt === null)
-    throw new Error("published without a seal — refusing to report a sequence");
+    throw new Error("published without a seal: refusing to report a sequence");
   return { txHash, aid, sequence: sealedAt };
 }

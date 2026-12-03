@@ -98,7 +98,7 @@ export default function ClaimsTestPage() {
           }
           // The claim records the Reclaim provider id; show the name.
           const label = PROVIDERS.find((x) => x.id === d.claim!.provider)?.name ?? d.claim!.provider;
-          say(`VERIFIED — ${label}, hash ${d.claim.identifier.slice(0, 18)}…`);
+          say(`VERIFIED: ${label}, hash ${d.claim.identifier.slice(0, 18)}…`);
           setClaims((c) => [...c.filter((x) => x.kind !== d.claim!.kind), d.claim!]);
         },
         onError: (err) => say(`failed: ${String(err instanceof Error ? err.message : err)}`),
@@ -128,7 +128,7 @@ export default function ClaimsTestPage() {
       <h1 className="display text-3xl mb-3">Prove something</h1>
       <p className="text-sm text-[color:var(--text-muted)] mb-6 max-w-prose">
         Pick a provider and follow the Reclaim flow. You will sign in to that
-        service in a Reclaim window — anyqr never sees your password. When it
+        service in a Reclaim window. anyqr never sees your password. When it
         finishes, the proof is checked here and the result appears below.
         Nothing is saved and nothing is published; this page is for testing
         that the flow works.
@@ -152,7 +152,7 @@ export default function ClaimsTestPage() {
               </div>
               {p.broken && (
                 <div className="text-xs text-[color:var(--warning)] mt-1 max-w-prose">
-                  Last known to fail: {p.broken}. Test it anyway — this page
+                  Last known to fail: {p.broken}. Test it anyway: this page
                   exists to find out whether that is still true, and the
                   merchant desk is where it stays disabled.
                 </div>
@@ -177,7 +177,7 @@ export default function ClaimsTestPage() {
       <div className="card mb-8">
         <div className="eyebrow mb-2">Try another provider</div>
         <p className="text-xs text-[color:var(--text-muted)] mb-3 max-w-prose">
-          Paste a provider ID from the Reclaim dashboard — an SBI or UPI one,
+          Paste a provider ID from the Reclaim dashboard, an SBI or UPI one
           for instance. This deployment has no description of what such a
           provider discloses, so read Reclaim&rsquo;s own description before
           proving anything with a real account.

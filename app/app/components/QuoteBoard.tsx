@@ -58,7 +58,7 @@ export function QuoteBoard() {
           form sat directly above it. Two forms for one action, one of
           them dead, is worse than either alone. */}
       <div className="text-sm mb-2">
-        {corridor} — live quotes{" "}
+        {corridor} · live quotes{" "}
         <span className="text-[color:var(--text-muted)]">cheapest first</span>
       </div>
       {quotes === null && (

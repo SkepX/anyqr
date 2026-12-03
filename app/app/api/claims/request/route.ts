@@ -82,7 +82,7 @@ export async function POST(req: Request) {
           id,
           name: `Untested provider ${id.slice(0, 8)}`,
           kind: "payment_account" as const,
-          proves: "Unknown — this provider is being evaluated.",
+          proves: "Unknown. This provider is being evaluated.",
           discloses: [
             "unknown: this deployment has not described this provider, so" +
               " read Reclaim's own description before proving anything real",
