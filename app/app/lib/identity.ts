@@ -185,12 +185,34 @@ export function merchantProfile(): MerchantProfile {
   }
 }
 
+/**
+ * Fired on `window` when this tab saves the profile. The quote desk and the
+ * board read the corridors once on mount; on a desk set up for the first
+ * time the profile is saved after they mounted, so without this they showed
+ * no corridor ("— live quotes … Reading the chain…") until a reload.
+ */
+export const PROFILE_EVENT = "anyqr:merchant-profile";
+
 export function setMerchantProfile(p: MerchantProfile): void {
   try {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
   } catch {
     /* an unsaved profile falls back to empty next load */
   }
+  window.dispatchEvent(new Event(PROFILE_EVENT));
+}
+
+/** Calls `fn` whenever the profile changes, in this tab or another. */
+export function onMerchantProfile(fn: () => void): () => void {
+  const storage = (e: StorageEvent) => {
+    if (e.key === PROFILE_KEY) fn();
+  };
+  window.addEventListener(PROFILE_EVENT, fn);
+  window.addEventListener("storage", storage);
+  return () => {
+    window.removeEventListener(PROFILE_EVENT, fn);
+    window.removeEventListener("storage", storage);
+  };
 }
 
 /** Whether this desk is configured enough to take orders. */

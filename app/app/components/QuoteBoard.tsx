@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { type PublishedQuote } from "@qrpay/sdk";
-import { merchantProfile } from "../lib/identity";
+import { merchantProfile, onMerchantProfile } from "../lib/identity";
 
 /**
  * What a merchant is quoting, and what everyone else is.
@@ -21,8 +21,9 @@ export function QuoteBoard() {
   const [quotes, setQuotes] = useState<PublishedQuote[] | null>(null);
 
   useEffect(() => {
-    const profile = merchantProfile();
-    setCorridor(profile.corridors[0] ?? null);
+    const read = () => setCorridor(merchantProfile().corridors[0] ?? null);
+    read();
+    return onMerchantProfile(read);
   }, []);
 
   useEffect(() => {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { RateQuote } from "@qrpay/sdk";
 import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { keriConfig } from "../lib/keri";
-import { maxOrderUsdc, merchantProfile } from "../lib/identity";
+import { maxOrderUsdc, merchantProfile, onMerchantProfile } from "../lib/identity";
 import { publishMyQuote } from "../lib/quote-publish";
 import { useWalletConnect } from "../lib/wallet";
 
@@ -46,9 +46,13 @@ export function QuoteDesk() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const cs = merchantProfile().corridors;
-    setCorridors(cs);
-    setCorridor((c) => c || cs[0] || "");
+    const read = () => {
+      const cs = merchantProfile().corridors;
+      setCorridors(cs);
+      setCorridor((c) => (cs.includes(c) ? c : cs[0] || ""));
+    };
+    read();
+    return onMerchantProfile(read);
   }, []);
 
   useEffect(() => {
