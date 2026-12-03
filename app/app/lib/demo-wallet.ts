@@ -34,14 +34,27 @@ export interface DemoWalletEntry {
 
 const FLAG = process.env.NEXT_PUBLIC_DEMO_WALLET === "true";
 
-/** The seeds configured, buyer first. */
+/**
+ * The seeds configured, buyer first.
+ *
+ * The two resolvers are two of the testnet's three, enough to meet its
+ * threshold, so a tester can rule on a dispute in /admin from one browser.
+ * That makes rulings on the test network anyone's to make. Mainnet
+ * resolvers hold their own keys (see next.config.ts, which refuses these).
+ */
 function configured(): DemoWalletEntry[] {
   const out: DemoWalletEntry[] = [];
   const buyer = process.env.NEXT_PUBLIC_DEMO_SEED_BUYER?.trim();
   const merchant = process.env.NEXT_PUBLIC_DEMO_SEED_MERCHANT?.trim();
+  const resolver1 = process.env.NEXT_PUBLIC_DEMO_SEED_RESOLVER1?.trim();
+  const resolver2 = process.env.NEXT_PUBLIC_DEMO_SEED_RESOLVER2?.trim();
   if (buyer) out.push({ key: "demobuyer", name: "demo buyer", seed: buyer });
   if (merchant)
     out.push({ key: "demomerchant", name: "demo merchant", seed: merchant });
+  if (resolver1)
+    out.push({ key: "demoresolver1", name: "demo resolver 1", seed: resolver1 });
+  if (resolver2)
+    out.push({ key: "demoresolver2", name: "demo resolver 2", seed: resolver2 });
   return out;
 }
 

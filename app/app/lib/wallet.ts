@@ -26,6 +26,8 @@ export const KNOWN_WALLETS = [
   // register these at all on Mainnet.
   { key: "demobuyer", label: "Demo buyer" },
   { key: "demomerchant", label: "Demo merchant" },
+  { key: "demoresolver1", label: "Demo resolver 1" },
+  { key: "demoresolver2", label: "Demo resolver 2" },
 ] as const;
 
 export interface DetectedWallet {

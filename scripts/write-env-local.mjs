@@ -69,6 +69,8 @@ NEXT_PUBLIC_TUSDC_ASSET_NAME=${pick("NEXT_PUBLIC_TUSDC_ASSET_NAME", "TUSDC_ASSET
 NEXT_PUBLIC_DEMO_WALLET=true
 NEXT_PUBLIC_DEMO_SEED_BUYER=${seed(".wallets/user.seed")}
 NEXT_PUBLIC_DEMO_SEED_MERCHANT=${seed(".wallets/merchant.seed")}
+NEXT_PUBLIC_DEMO_SEED_RESOLVER1=${seed(".wallets/resolver1.seed")}
+NEXT_PUBLIC_DEMO_SEED_RESOLVER2=${seed(".wallets/resolver2.seed")}
 
 # The Reclaim proof test page. Each run spends the application quota.
 NEXT_PUBLIC_ENABLE_CLAIMS_TEST=true
