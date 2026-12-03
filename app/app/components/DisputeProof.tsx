@@ -141,6 +141,22 @@ export function DisputeProof({
     </p>
   );
 
+  // The proof reads an Indian bank's UPI alert. Offering it on an order
+  // paid in baht or pesos would ask the merchant for an email that cannot
+  // exist, so those go to the resolvers on receipts alone.
+  if (o.fiatCurrency !== "INR")
+    return (
+      <li className="card-flat">
+        <div className="eyebrow mb-1">Show the resolvers you paid</div>
+        <p className="text-sm text-[color:var(--text-muted)]">
+          The buyer disputed this order. Bank-alert proofs read Indian UPI alerts today, so the
+          resolvers will rule on this one without one. Send them your payment receipt through
+          support.
+        </p>
+        {deadline}
+      </li>
+    );
+
   const bankPicker = (
     <div className="flex flex-wrap items-center gap-2 mt-3">
       <label className="text-xs text-[color:var(--text-muted)]" htmlFor={`bank-${o.orderId}`}>

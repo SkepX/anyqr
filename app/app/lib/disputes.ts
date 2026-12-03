@@ -296,6 +296,12 @@ export async function startProof(input: {
   if (!order.merchant || pkh !== order.merchant.toLowerCase())
     throw new DisputeError(403, "only the order's merchant can prove its payment");
 
+  // The proof reads an Indian bank's UPI alert and compares it to a VPA.
+  // An order paid in another currency has neither, and its "address" is
+  // the shop's whole QR code, so a session would be billed for nothing.
+  if (order.fiatCurrency !== "INR")
+    throw new DisputeError(400, "bank-alert proofs cover Indian UPI payments only");
+
   const bank = BANKS.find((b) => b.id === input.bank);
   const provider = bank?.providerId ? alertProviderById(bank.providerId) : undefined;
   if (!bank || !provider)

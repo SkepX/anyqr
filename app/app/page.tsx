@@ -2,10 +2,14 @@ import Link from "next/link";
 import { NetworkName, StableList } from "./components/Symbols";
 import { COUNTRIES, LIVE_COUNTRIES } from "./lib/countries";
 
-/** "India and Brazil", from the corridors a buyer can pay on today. */
-const liveNames = new Intl.ListFormat("en", { type: "conjunction" }).format(
-  LIVE_COUNTRIES.map((c) => c.name),
-);
+/**
+ * "India and Brazil", from the corridors a buyer can pay on today. Past
+ * three the list would fill the headline, so it becomes a count.
+ */
+const liveNames =
+  LIVE_COUNTRIES.length > 3
+    ? `${LIVE_COUNTRIES.length} countries`
+    : new Intl.ListFormat("en", { type: "conjunction" }).format(LIVE_COUNTRIES.map((c) => c.name));
 
 /** Entrance stagger — 80ms steps, matching the 4px rhythm of the layout. */
 const stagger = (step: number) => ({ animationDelay: `${step * 80}ms` });
@@ -71,7 +75,7 @@ export default function Landing() {
                 href="/start"
                 badge="For anyone with a wallet"
                 title="I want to pay"
-                body="Scan any UPI, PIX or QRIS code and pay from your stablecoins."
+                body="Scan the shop's own QR code and pay from your stablecoins."
                 cta="Start paying"
                 primary
               />

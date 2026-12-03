@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
+import { MINOR_PER_MAJOR, parseQr } from "@qrpay/sdk";
 import Link from "next/link";
 import { WalletButton } from "../components/WalletButton";
 import { CoinSymbol, Stable, StableList, TestnetPill } from "../components/Symbols";
@@ -31,9 +32,12 @@ import {
   eciesKeys,
   ensureEciesKeys,
   maxOrderUsdc,
+  merchantProfile,
+  onMerchantProfile,
 } from "../lib/identity";
 import { keriConfig, walletAid } from "../lib/keri";
 import { DeskSetup } from "../components/DeskSetup";
+import { fiatMajor, fiatSymbol, fiatText } from "../lib/countries";
 import { DisputeProof } from "../components/DisputeProof";
 import { QuoteBoard } from "../components/QuoteBoard";
 import { QuoteDesk } from "../components/QuoteDesk";
@@ -121,6 +125,16 @@ export default function MerchantPage() {
 function MerchantInner() {
   const { conn, getApi } = useWalletConnect();
   const [merchantPkh, setMerchantPkh] = useState<string | null>(null);
+  /** The currencies this desk said it settles, from its saved corridors (`RAIL:CCY`). */
+  const [deskCurrencies, setDeskCurrencies] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const read = () =>
+      setDeskCurrencies(
+        new Set(merchantProfile().corridors.map((c) => c.split(":")[1]).filter(Boolean)),
+      );
+    read();
+    return onMerchantProfile(read);
+  }, []);
   /** Whether the board we are looking at was filtered to this desk. */
   const [routed, setRouted] = useState(false);
   /** How many other desks were watching when the board last answered. */
@@ -568,6 +582,24 @@ function MerchantInner() {
     setError("Couldn't record ‘I’ve paid’. Check your connection and press once more.");
   };
 
+  /**
+   * Derive this desk's decryption key again, with one wallet signature.
+   *
+   * The key is derived from the wallet so that a cleared browser, or a
+   * different one, can recover it, but nothing offered the recovery: an
+   * order accepted in one browser and opened in another showed "this
+   * browser won't give us the decryption key" and no way forward.
+   */
+  const unlockKeys = async (): Promise<boolean> => {
+    try {
+      const api = await getApi();
+      if (!api || !conn) return false;
+      return (await ensureEciesKeys(api, conn.address)) !== null;
+    } catch {
+      return false;
+    }
+  };
+
   // Merge optimistic accepts with authoritative on-chain data
   const orderMap = new Map<string, WireOrder>();
   for (const o of orders) orderMap.set(o.orderId, o);
@@ -587,8 +619,15 @@ function MerchantInner() {
   // A wallet's own orders are not offered to it: the escrow refuses a
   // merchant who is the order's buyer, and the desk used to list them with
   // an Accept button anyway.
+  // Nor is an order in a currency this desk did not say it settles: a
+  // desk in Mumbai that accepts a baht order cannot pay the shop, and the
+  // buyer waits out the whole window for nothing.
   const placed = all.filter(
-    (o) => o.status === "Placed" && !o.acceptTxHash && o.user !== merchantPkh,
+    (o) =>
+      o.status === "Placed" &&
+      !o.acceptTxHash &&
+      o.user !== merchantPkh &&
+      (deskCurrencies.size === 0 || deskCurrencies.has(o.fiatCurrency)),
   );
 
   // Orders this merchant is holding and still owes the shop payment on.
@@ -894,6 +933,7 @@ function MerchantInner() {
               onMarkPaid={() => markMerchantPaid(o.orderId)}
               onEscalate={() => escalate(o)}
               confirming={confirmDispute === o.orderId}
+              onUnlock={unlockKeys}
             />
           ))}
         </Section>
@@ -962,7 +1002,7 @@ function MerchantOnboarding() {
         <Step
           n={2}
           title="Accept incoming orders"
-          body="A buyer somewhere scanned a UPI or PIX code. You tap Accept to claim their order."
+          body="A buyer somewhere scanned a shop's QR code. You tap Accept to claim their order."
         />
         <Step
           n={3}
@@ -1052,10 +1092,8 @@ function EmptyRow({ text }: { text: string }) {
 
 function OrderRow({ o, children }: { o: WireOrder; children: React.ReactNode }) {
   const usdc = (Number(o.usdcAmount) / 1_000_000).toFixed(3);
-  const fiat = (Number(o.fiatAmount) / 100).toFixed(2);
-  const ccySymbol =
-    ({ INR: "₹", BRL: "R$", IDR: "Rp" } as Record<string, string>)[o.fiatCurrency] ??
-    o.fiatCurrency;
+  const fiat = fiatText(o.fiatAmount, o.fiatCurrency);
+  const ccySymbol = fiatSymbol(o.fiatCurrency);
   return (
     <li className="card-flat flex items-center gap-4">
       <div className="w-11 h-11 rounded-full bg-[color:var(--accent-soft)] border border-[color:var(--accent)] flex items-center justify-center text-[color:var(--accent-strong)] font-mono text-xs">
@@ -1164,6 +1202,7 @@ function PayCard({
   onMarkPaid,
   onEscalate,
   confirming,
+  onUnlock,
 }: {
   o: WireOrder;
   /** The action in flight on this order, if any — never a bare flag,
@@ -1176,12 +1215,12 @@ function PayCard({
   onEscalate: () => void;
   /** Second tap pending: the label says what will happen. */
   confirming: boolean;
+  /** Derive the desk's decryption key from the wallet; true when it is held. */
+  onUnlock: () => Promise<boolean>;
 }) {
   const usdc = (Number(o.usdcAmount) / 1_000_000).toFixed(3);
-  const fiat = (Number(o.fiatAmount) / 100).toFixed(2);
-  const ccySymbol =
-    ({ INR: "₹", BRL: "R$", IDR: "Rp" } as Record<string, string>)[o.fiatCurrency] ??
-    o.fiatCurrency;
+  const fiat = fiatText(o.fiatAmount, o.fiatCurrency);
+  const ccySymbol = fiatSymbol(o.fiatCurrency);
   /**
    * The shop's address, decrypted.
    *
@@ -1196,6 +1235,11 @@ function PayCard({
    */
   const [address, setAddress] = useState<string | null>(null);
   const [addressError, setAddressError] = useState<string | null>(null);
+  /** This browser holds no key yet: one wallet signature derives it. */
+  const [locked, setLocked] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  /** Bumped when the key arrives, so the decryption below runs again. */
+  const [keyTick, setKeyTick] = useState(0);
   useEffect(() => {
     let live = true;
     if (!o.encryptedPaymentAddr) {
@@ -1205,9 +1249,11 @@ function PayCard({
     }
     const keys = eciesKeys();
     if (!keys) {
-      setAddressError("This browser won't give us the decryption key.");
+      setLocked(true);
+      setAddressError("This browser doesn't hold your desk's key yet.");
       return;
     }
+    setLocked(false);
     void import("@qrpay/sdk")
       .then(({ decryptAsMerchant }) =>
         decryptAsMerchant(o.encryptedPaymentAddr, keys.secretKeyHex),
@@ -1227,25 +1273,83 @@ function PayCard({
     return () => {
       live = false;
     };
-  }, [o.encryptedPaymentAddr, o.paymentAddress]);
+  }, [o.encryptedPaymentAddr, o.paymentAddress, keyTick]);
 
-  const upiUri =
-    address != null
-      ? `upi://pay?pa=${encodeURIComponent(address)}${
-          o.payeeName ? `&pn=${encodeURIComponent(o.payeeName)}` : ""
-        }&am=${fiat}&cu=${o.fiatCurrency}`
+  /**
+   * What the merchant scans to pay the shop.
+   *
+   * From a UPI link the buyer sends the shop's VPA and the code is rebuilt
+   * from it, with the amount filled in. From any other code the buyer sends
+   * the shop's own QR payload and it is shown exactly as scanned: those
+   * codes are paid by scanning, and a bank app reads the scheme's fields
+   * itself, so nothing here has to guess which one names the payee. This
+   * used to build a `upi://` link for every rail, which no bank outside
+   * India reads.
+   */
+  const shopQr = useMemo(() => {
+    if (address == null) return null;
+    const parsed = parseQr(address);
+    return parsed && parsed.payBy === "scan" ? parsed : null;
+  }, [address]);
+  const isUpi = !shopQr && o.fiatCurrency === "INR";
+  const payee = shopQr?.paymentAddress ?? address ?? o.paymentAddress ?? null;
+  const payeeName = shopQr?.payeeName ?? o.payeeName;
+  const qrText =
+    address == null
+      ? null
+      : shopQr
+        ? shopQr.raw
+        : isUpi
+          ? `upi://pay?pa=${encodeURIComponent(address)}${
+              o.payeeName ? `&pn=${encodeURIComponent(o.payeeName)}` : ""
+            }&am=${fiatMajor(o.fiatAmount, o.fiatCurrency).toFixed(2)}&cu=${o.fiatCurrency}`
+          : null;
+
+  /**
+   * A code that fixes its own amount, for a different amount than the order.
+   * The bank app will charge what the code says, so paying it leaves the
+   * merchant out of pocket or the shop short. Only checked where a scheme
+   * rule read the code: elsewhere tag 54's units are not known.
+   */
+  const codeAmount =
+    shopQr?.confidence === "verified" && shopQr.amount !== undefined
+      ? Math.round(shopQr.amount * (MINOR_PER_MAJOR[o.fiatCurrency] ?? 100))
       : null;
+  const amountMismatch = codeAmount !== null && codeAmount !== Number(o.fiatAmount);
 
+  /**
+   * How the code is drawn, and how large it is on screen (CSS pixels).
+   *
+   * A rebuilt UPI link is short and is drawn as it always was. A shop's
+   * own code can run to nearly 500 characters (Colombia's carry a hash and
+   * a transaction id), which makes a dense code, so every module is a
+   * whole number of pixels: four on screen, eight in the image. Asking the
+   * library for a width instead gave modules of uneven size, and a
+   * 483-character code drawn that way would not decode at all. Long codes
+   * also take the lightest error correction, since a screen does not smudge.
+   */
+  const qrDraw = useMemo(() => {
+    if (!qrText) return null;
+    if (!shopQr) return { size: 224, opts: { width: 220, margin: 1 } as const };
+    const errorCorrectionLevel = qrText.length > 300 ? ("L" as const) : ("M" as const);
+    try {
+      const modules = QRCode.create(qrText, { errorCorrectionLevel }).modules.size + 2 * 2;
+      return { size: modules * 4, opts: { scale: 8, margin: 2, errorCorrectionLevel } as const };
+    } catch {
+      return null; // longer than a QR code can hold
+    }
+  }, [qrText, shopQr]);
+  const qrSize = qrDraw?.size ?? 224;
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!upiUri) {
+    if (!qrText || !qrDraw) {
       setDataUrl(null);
       return;
     }
-    QRCode.toDataURL(upiUri, { width: 220, margin: 1 })
+    QRCode.toDataURL(qrText, qrDraw.opts)
       .then(setDataUrl)
       .catch(() => setDataUrl(null));
-  }, [upiUri]);
+  }, [qrText, qrDraw]);
 
   return (
     <li className="card-flat flex flex-col sm:flex-row gap-5 items-start">
@@ -1253,13 +1357,30 @@ function PayCard({
         {dataUrl ? (
           <img
             src={dataUrl}
-            alt="UPI QR"
-            className="w-56 h-56 rounded-lg border border-[color:var(--border-soft)]"
+            alt={shopQr ? `${shopQr.rail} QR` : "UPI QR"}
+            style={{ width: qrSize, height: qrSize }}
+            className="max-w-full rounded-lg border border-[color:var(--border-soft)]"
           />
         ) : (
           <div className="w-56 h-56 rounded-lg border border-dashed border-[color:var(--border-soft)] flex items-center justify-center text-xs text-center p-4">
             {addressError ? (
-              <span className="text-[color:var(--warning)]">{addressError}</span>
+              <span className="flex flex-col items-center gap-3">
+                <span className="text-[color:var(--warning)]">{addressError}</span>
+                {locked && (
+                  <button
+                    onClick={async () => {
+                      setUnlocking(true);
+                      const ok = await onUnlock();
+                      setUnlocking(false);
+                      if (ok) setKeyTick((t) => t + 1);
+                    }}
+                    disabled={unlocking}
+                    className="btn btn-primary text-xs px-3 py-1.5 disabled:opacity-50"
+                  >
+                    {unlocking ? "Check your wallet…" : "Unlock with my wallet"}
+                  </button>
+                )}
+              </span>
             ) : (
               <span className="text-[color:var(--text-muted)]">
                 Waiting for the buyer to send the shop&rsquo;s QR
@@ -1279,15 +1400,33 @@ function PayCard({
           {((Number(o.usdcAmount) * (1 - (o.feeBps ?? 0) / 10_000)) / 1_000_000).toFixed(3)}{" "}
           <CoinSymbol coin={o.stablecoin} /> once buyer confirms
         </div>
-        {o.paymentAddress && (
+        {/* UPI keeps its old rule (shown only when the address arrived in
+            clear). Other rails always name the payee, so the merchant can
+            check it against what their bank app shows after the scan. */}
+        {(isUpi ? o.paymentAddress : payee) && (
           <div className="card-flat mb-3 !p-3">
             <div className="text-[10px] uppercase tracking-wider text-[color:var(--text-muted)] mb-1">
-              UPI ID
+              {isUpi ? "UPI ID" : (shopQr?.addressKind ?? "Pay to")}
             </div>
-            <div className="font-mono text-sm break-all">{o.paymentAddress}</div>
-            {o.payeeName && (
+            <div className="font-mono text-sm break-all">{isUpi ? o.paymentAddress : payee}</div>
+            {payeeName && (
               <div className="text-xs text-[color:var(--text-muted)] mt-1">
-                {o.payeeName}
+                {payeeName}
+              </div>
+            )}
+            {amountMismatch && (
+              <div className="text-xs text-[color:var(--warning)] mt-2">
+                This code is for {ccySymbol}
+                {fiatText(codeAmount!, o.fiatCurrency)}, not {ccySymbol}
+                {fiat}. Don&apos;t pay it: your bank would charge the code&apos;s amount. If you
+                leave it, the buyer takes their money back when the window ends.
+              </div>
+            )}
+            {!isUpi && (
+              <div className="text-xs text-[color:var(--text-muted)] mt-2">
+                {shopQr
+                  ? `Scan the code with your bank app and pay ${ccySymbol}${fiat}. Check the name it shows.`
+                  : "No QR came with this order. Pay this account from your bank app."}
               </div>
             )}
           </div>
