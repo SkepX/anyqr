@@ -1,4 +1,4 @@
-import { CORRIDORS, accountConfidence, type Rail } from "@qrpay/sdk";
+import { CORRIDORS, MINOR_PER_MAJOR, accountConfidence, type Rail } from "@qrpay/sdk";
 
 /**
  * The corridor list the UI shows.
@@ -18,13 +18,12 @@ export interface Country {
   /**
    * Whether a user can complete a payment on this rail today.
    *
-   * Tied to whether the payment address has been verified against real QR
-   * codes from that scheme, not to whether the parser runs. All ten parse
-   * structurally — the TLV, checksum, currency and country are fully
-   * specified by EMVCo and tested. What differs per scheme is which subtag
-   * of the merchant-account template holds the payable identifier, and
-   * that is the one field where a wrong guess sends money to the wrong
-   * place. A corridor goes live when a real QR from it has been checked.
+   * Tied to whether the scheme's payee fields have been checked against
+   * its own documents and real payloads, not to whether the parser runs.
+   * All ten parse structurally: the TLV, checksum, currency and country
+   * are fully specified by EMVCo and tested. What differs per scheme is
+   * which fields of the merchant-account template name the payee, and a
+   * corridor goes live when that reading has been verified.
    */
   live: boolean;
 }
@@ -63,6 +62,31 @@ export const COUNTRIES: Country[] = CORRIDORS.map((c) => ({
   rail: c.rail,
   live: accountConfidence[c.rail] === "verified",
 }));
+
+/** The symbol a currency is written with ("Rp", "S/"); its code when unknown. */
+export const fiatSymbol = (currency: string): string =>
+  SYMBOLS[currency.toUpperCase()] ?? currency;
+
+/**
+ * A fiat amount as an order stores it (minor units), as the number a
+ * person reads. Rupiah and dong have no minor unit: dividing every
+ * currency by 100, as these screens once did, showed Rp 50,000 as 500.00.
+ */
+export const fiatMajor = (minor: string | number | bigint, currency: string): number =>
+  Number(minor) / (MINOR_PER_MAJOR[currency.toUpperCase()] ?? 100);
+
+/** `fiatMajor`, written out: "20.00", "50,000". Grouped, so a zero is hard to miss. */
+export const fiatText = (minor: string | number | bigint, currency: string): string => {
+  const digits = (MINOR_PER_MAJOR[currency.toUpperCase()] ?? 100) === 1 ? 0 : 2;
+  return fiatMajor(minor, currency).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+};
+
+/** An amount already in major units, written the same way: "20.00", "50,000". */
+export const majorText = (major: number, currency: string): string =>
+  fiatText(Math.round(major * (MINOR_PER_MAJOR[currency.toUpperCase()] ?? 100)), currency);
 
 /** Corridors a user can pay on today. */
 export const LIVE_COUNTRIES = COUNTRIES.filter((c) => c.live);

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { coinBalances, fetchConfig, formatUnits, scanTxUrl, type CoinBalance } from "../lib/client-sdk";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { COUNTRIES } from "../lib/countries";
+import { COUNTRIES, fiatSymbol, fiatText } from "../lib/countries";
 import { WalletButton } from "../components/WalletButton";
 import { CoinSymbol, Stable, StableList, TestnetPill } from "../components/Symbols";
 import { RoleGuard } from "../components/RoleGuard";
@@ -162,7 +162,7 @@ function HomeInner() {
 
         {/* Recent (only heading if empty; no dashed box) */}
         <div className="eyebrow mb-3">Recent</div>
-        <RecentOrders address={conn?.address ?? null} ccySymbol={ccy.symbol} />
+        <RecentOrders address={conn?.address ?? null} />
       </div>
     </main>
   );
@@ -222,13 +222,7 @@ type RecentOrder = {
   completeTxHash?: string | null;
 };
 
-function RecentOrders({
-  address,
-  ccySymbol,
-}: {
-  address: string | null;
-  ccySymbol: string;
-}) {
+function RecentOrders({ address }: { address: string | null }) {
   const [orders, setOrders] = useState<RecentOrder[] | null>(null);
   useEffect(() => {
     if (!address) {
@@ -275,8 +269,8 @@ function RecentOrders({
     <ul className="flex flex-col divide-y divide-[color:var(--border-soft)]">
       {orders.map((o) => {
         const usdc = (Number(o.usdcAmount) / 1_000_000).toFixed(3);
-        const fiat = (Number(o.fiatAmount) / 100).toFixed(2);
-        const ccy = o.fiatCurrency === "INR" ? ccySymbol : o.fiatCurrency;
+        const fiat = fiatText(o.fiatAmount, o.fiatCurrency);
+        const ccy = fiatSymbol(o.fiatCurrency);
         const settled = o.status === "Settled";
         return (
           <li key={o.orderId} className="flex items-center gap-3 py-3">

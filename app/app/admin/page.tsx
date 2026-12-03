@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { WalletButton } from "../components/WalletButton";
 import { EvidenceDetails } from "../components/DisputeProof";
 import { fetchConfig, scanTxUrl, withTxLock } from "../lib/client-sdk";
+import { fiatText } from "../lib/countries";
 import {
   cosignRuling,
   resubmitRuling,
@@ -266,7 +267,7 @@ function DisputeCard({
         </a>
       </div>
       <div className="text-sm mb-1">
-        {o.fiatCurrency} {(Number(o.fiatAmount) / 100).toFixed(2)} ·{" "}
+        {o.fiatCurrency} {fiatText(o.fiatAmount, o.fiatCurrency)} ·{" "}
         {(Number(o.usdcAmount) / 1_000_000).toFixed(6)} locked
       </div>
       <div className="text-xs text-[color:var(--text-muted)] mb-3">

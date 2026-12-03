@@ -1,8 +1,8 @@
 "use client";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { COUNTRIES } from "../lib/countries";
-import { formatUsdc, minorPerMajor, quote as priceOrder } from "@qrpay/sdk";
+import { COUNTRIES, fiatMajor, fiatSymbol, fiatText, majorText } from "../lib/countries";
+import { formatUsdc, minorPerMajor, parseQr, quote as priceOrder } from "@qrpay/sdk";
 import {
   buildClient,
   isStaleUtxoError,
@@ -73,6 +73,18 @@ function PayInner() {
   const router = useRouter();
   const params = useSearchParams();
   const pa = params.get("pa") ?? "";
+  /**
+   * The shop's own QR payload, for codes that are paid by scanning (all
+   * but a UPI link). Only trusted when it reads back to the same payee the
+   * buyer is shown: otherwise a crafted link could show one shop and hand
+   * the merchant another's code.
+   */
+  const shopQr = useMemo(() => {
+    const raw = params.get("qr");
+    if (!raw) return null;
+    const parsed = parseQr(raw);
+    return parsed && parsed.payBy === "scan" && parsed.paymentAddress === pa ? raw : null;
+  }, [params, pa]);
   const pn = params.get("pn") ?? "Merchant";
   const amStr = params.get("am") ?? "";
   const ccyCode = params.get("ccy") ?? "INR";
@@ -357,7 +369,7 @@ function PayInner() {
       ? `Best merchant quote: ${((quote!.spreadBps) / 100).toFixed(2)}% over the market rate.`
       : quote
         ? `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate. No merchant quotes orders this large (the largest is ${formatUsdc(BigInt(quote.maxOrderUsdc)).slice(0, -3)} ${coinSym}).`
-        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate. No merchant has quoted this corridor yet.`) + feeNote;
+        : `${(DEFAULT_SPREAD_BPS / 100).toFixed(2)}% over the market rate. No merchant has quoted this corridor yet, so an order may go unanswered. If it does, you take your money back.`) + feeNote;
 
   const pay = async () => {
     if (fiatAmt <= 0) {
@@ -688,7 +700,7 @@ function PayInner() {
   const resumeOrder = (o: InflightOrder) => {
     setOrderId(o.orderId);
     setPlaceTx(o.placeTxHash ?? null);
-    setAmount((Number(o.fiatAmount) / 100).toString());
+    setAmount(fiatMajor(o.fiatAmount, o.fiatCurrency).toString());
     startedAtRef.current = Date.now(); // unknown placement time — fresh clock
     setSeenOnChain(true);
     if (o.status === "Paid") setStatus("paid");
@@ -745,7 +757,7 @@ function PayInner() {
       const runOnce = async (api: Cip30Api): Promise<string> => {
         const { setPaymentAddr, encryptForMerchant } = await import("@qrpay/sdk");
         const client = await buildClient(api, 8);
-        const encrypted = encryptForMerchant(pa, merchantPubkey);
+        const encrypted = encryptForMerchant(shopQr ?? pa, merchantPubkey);
         const prepared = await setPaymentAddr(client).prepare({
           orderId,
           encrypted,
@@ -1095,8 +1107,8 @@ function PayInner() {
                 <div key={o.orderId} className="py-1.5">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-sm text-[color:var(--text-muted)]">
-                      {ccy.symbol}
-                      {(Number(o.fiatAmount) / 100).toFixed(2)} ·{" "}
+                      {fiatSymbol(o.fiatCurrency)}
+                      {fiatText(o.fiatAmount, o.fiatCurrency)} ·{" "}
                       {frozen
                         ? "disputed, frozen until the resolvers rule"
                         : o.status === "Paid"
@@ -1169,8 +1181,8 @@ function PayInner() {
                 className="flex items-center justify-between gap-3 py-1.5"
               >
                 <span className="text-sm text-[color:var(--text-muted)]">
-                  {ccy.symbol}
-                  {(Number(l.fiatAmount) / 100).toFixed(2)} (
+                  {fiatSymbol(l.fiatCurrency)}
+                  {fiatText(l.fiatAmount, l.fiatCurrency)} (
                   {(Number(l.usdcAmount) / 1_000_000).toFixed(3)} <CoinSymbol coin={l.stablecoin} />): no
                   merchant accepted in time
                 </span>
@@ -1212,6 +1224,7 @@ function PayInner() {
             fiatAmt={fiatAmt}
             usdcAmt={usdcAmt}
             ccySymbol={ccy.symbol}
+            fiatLabel={majorText(fiatAmt, ccyCode)}
             balance={balance}
             coins={coinBals}
             payCoin={chosenCoin ? chosenCoin.policyId + chosenCoin.assetName : null}
@@ -1226,8 +1239,8 @@ function PayInner() {
             status={status}
             payee={pn}
             payeeAddr={pa}
-            fiatAmt={fiatAmt}
             ccySymbol={ccy.symbol}
+            fiatLabel={majorText(fiatAmt, ccyCode)}
             usdcAmt={usdcAmt}
             coinSym={coinSym}
             balance={balance}
@@ -1266,6 +1279,8 @@ function Review(props: {
   fiatAmt: number;
   usdcAmt: string;
   ccySymbol: string;
+  /** `fiatAmt` as the currency writes it: two decimals, or none for rupiah and dong. */
+  fiatLabel: string;
   balance: string | null;
   /** Every accepted coin the wallet was read for, and the one chosen. */
   coins: CoinBalance[] | null;
@@ -1277,7 +1292,7 @@ function Review(props: {
   /** Where the spread came from, so the price is never unexplained. */
   priceNote: string | null;
 }) {
-  const { payee, payeeAddr, amount, setAmount, fiatAmt, usdcAmt, ccySymbol, balance, coins, payCoin, onPickCoin, coinSym, connected, onPay, priceNote } = props;
+  const { payee, payeeAddr, amount, setAmount, fiatAmt, usdcAmt, ccySymbol, fiatLabel, balance, coins, payCoin, onPickCoin, coinSym, connected, onPay, priceNote } = props;
   const insufficient = balance != null && Number(usdcAmt) > Number(balance);
   return (
     <>
@@ -1286,7 +1301,7 @@ function Review(props: {
           Paying
         </div>
         <div className="display text-3xl leading-tight">{payee}</div>
-        <div className="text-xs font-mono text-[color:var(--text-muted)] mt-1">
+        <div className="text-xs font-mono text-[color:var(--text-muted)] mt-1 break-all">
           {payeeAddr}
         </div>
       </div>
@@ -1363,7 +1378,7 @@ function Review(props: {
           ? "Connect wallet to pay"
           : insufficient
             ? `Not enough ${coinSym}`
-            : `Pay ${ccySymbol}${fiatAmt.toFixed(2)}`}
+            : `Pay ${ccySymbol}${fiatLabel}`}
       </button>
     </>
   );
@@ -1434,8 +1449,9 @@ function PayStatus(props: {
   status: Status;
   payee: string;
   payeeAddr: string;
-  fiatAmt: number;
   ccySymbol: string;
+  /** The order's amount as the currency writes it: two decimals, or none for rupiah and dong. */
+  fiatLabel: string;
   usdcAmt: string;
   /** The coin this order locked. */
   coinSym: string;
@@ -1459,8 +1475,8 @@ function PayStatus(props: {
     status,
     payee,
     payeeAddr,
-    fiatAmt,
     ccySymbol,
+    fiatLabel,
     usdcAmt,
     coinSym,
     balance,
@@ -1499,13 +1515,13 @@ function PayStatus(props: {
           icon: <Spinner />,
           title: "Merchant accepted",
           sub: needsAddress
-            ? `Send them the shop's QR and they'll pay ${ccySymbol}${fiatAmt.toFixed(2)} to ${payee}.`
-            : `Paying ${ccySymbol}${fiatAmt.toFixed(2)} to ${payee} from their bank now.`,
+            ? `Send them the shop's QR and they'll pay ${ccySymbol}${fiatLabel} to ${payee}.`
+            : `Paying ${ccySymbol}${fiatLabel} to ${payee} from their bank now.`,
         };
       case "merchant_paid":
         return {
           icon: <Bell />,
-          title: `Did ${ccySymbol}${fiatAmt.toFixed(2)} land?`,
+          title: `Did ${ccySymbol}${fiatLabel} land?`,
           sub: `Merchant says they sent it to ${payeeAddr}. Ask the shop whether it arrived.`,
         };
       case "confirming":
@@ -1554,7 +1570,7 @@ function PayStatus(props: {
         <div className="flex items-baseline gap-3 flex-wrap">
           <span className="display text-3xl leading-tight">
             {ccySymbol}
-            {fiatAmt.toFixed(2)}
+            {fiatLabel}
           </span>
           <span className="font-mono text-sm text-[color:var(--text-muted)]">
             {usdcAmt} {coinSym}

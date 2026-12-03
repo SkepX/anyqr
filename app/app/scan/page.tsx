@@ -1,8 +1,7 @@
 "use client";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { parseQr } from "@qrpay/sdk";
-import { CORRIDORS } from "@qrpay/sdk";
+import { CORRIDORS, parseQr } from "@qrpay/sdk";
 
 function ScanInner() {
   const router = useRouter();
@@ -38,8 +37,15 @@ function ScanInner() {
         pa: parsed.paymentAddress,
         rail: parsed.rail,
         ...(parsed.payeeName ? { pn: parsed.payeeName } : {}),
-        ...(parsed.amount ? { am: String(parsed.amount) } : {}),
+        // An amount is only taken from a code a scheme rule read. One Peruvian
+        // bill format writes céntimos where EMVCo means soles, and a code we
+        // read generically could do the same, so there the buyer types it.
+        ...(parsed.amount && parsed.confidence === "verified" ? { am: String(parsed.amount) } : {}),
         ccy,
+        // Most codes are paid by scanning them, not by typing an identifier,
+        // so the shop's own code travels with the order and the merchant
+        // scans exactly what the buyer did. A UPI link is its `pa`.
+        ...(parsed.payBy === "scan" ? { qr: parsed.raw } : {}),
       });
       router.push(`/pay?${qs.toString()}`);
     },
@@ -114,7 +120,7 @@ function ScanInner() {
         </button>
         <h1 className="display text-4xl leading-tight mb-2">Scan a QR</h1>
         <p className="text-[color:var(--text-muted)] text-sm mb-6">
-          Point at any UPI, PIX, or QRIS QR code.
+          Point at the shop&apos;s payment QR code.
         </p>
 
         <div className="relative aspect-square w-full rounded-2xl overflow-hidden border border-[color:var(--border)] bg-black mb-4">
@@ -139,13 +145,13 @@ function ScanInner() {
 
         <form onSubmit={submitManual} className="card-flat">
           <label className="block text-xs text-[color:var(--text-muted)] mb-2">
-            Or paste a UPI URI
+            {ccy === "INR" ? "Or paste a UPI link" : "Or paste the code\u2019s text"}
           </label>
           <div className="flex gap-2">
             <input
               value={manual}
               onChange={(e) => setManual(e.target.value)}
-              placeholder="upi://pay?pa=merchant@upi&am=25"
+              placeholder={ccy === "INR" ? "upi://pay?pa=merchant@upi&am=25" : "00020101021…"}
               className="flex-1 px-3 py-2 rounded-lg border border-[color:var(--border-soft)] bg-white text-sm font-mono focus:border-[color:var(--accent)] outline-none"
             />
             <button type="submit" className="btn btn-primary">
