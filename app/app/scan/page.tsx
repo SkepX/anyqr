@@ -1,6 +1,7 @@
 "use client";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { handOff } from "../lib/pay-handoff";
 import { CORRIDORS, parseQr } from "@qrpay/sdk";
 
 function ScanInner() {
@@ -47,7 +48,12 @@ function ScanInner() {
         // scans exactly what the buyer did. A UPI link is its `pa`.
         ...(parsed.payBy === "scan" ? { qr: parsed.raw } : {}),
       });
-      router.push(`/pay?${qs.toString()}`);
+      // After "#", which the browser never sends: as a query string the
+      // shop's code and payment ID reached the web host's request logs,
+      // on this navigation and on every reload of the pay page. Also in
+      // this tab's storage, because the pay page renders before the
+      // address bar shows the new "#" (lib/pay-handoff).
+      router.push(`/pay#${handOff(qs)}`);
     },
     [ccy, router],
   );

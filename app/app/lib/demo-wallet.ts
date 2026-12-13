@@ -45,10 +45,22 @@ const FLAG = process.env.NEXT_PUBLIC_DEMO_WALLET === "true";
 function configured(): DemoWalletEntry[] {
   const out: DemoWalletEntry[] = [];
   const buyer = process.env.NEXT_PUBLIC_DEMO_SEED_BUYER?.trim();
+  // More buyers, so a test can have several people ordering at once, each
+  // with their own history, without anyone installing a wallet. Named one
+  // by one: Next inlines only a literal process.env.NEXT_PUBLIC_ reference.
+  const buyers = [
+    process.env.NEXT_PUBLIC_DEMO_SEED_BUYER2?.trim(),
+    process.env.NEXT_PUBLIC_DEMO_SEED_BUYER3?.trim(),
+    process.env.NEXT_PUBLIC_DEMO_SEED_BUYER4?.trim(),
+    process.env.NEXT_PUBLIC_DEMO_SEED_BUYER5?.trim(),
+  ];
   const merchant = process.env.NEXT_PUBLIC_DEMO_SEED_MERCHANT?.trim();
   const resolver1 = process.env.NEXT_PUBLIC_DEMO_SEED_RESOLVER1?.trim();
   const resolver2 = process.env.NEXT_PUBLIC_DEMO_SEED_RESOLVER2?.trim();
   if (buyer) out.push({ key: "demobuyer", name: "demo buyer", seed: buyer });
+  buyers.forEach((seed, i) => {
+    if (seed) out.push({ key: `demobuyer${i + 2}`, name: `demo buyer ${i + 2}`, seed });
+  });
   if (merchant)
     out.push({ key: "demomerchant", name: "demo merchant", seed: merchant });
   if (resolver1)

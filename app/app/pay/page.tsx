@@ -1,6 +1,7 @@
 "use client";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { handedOff } from "../lib/pay-handoff";
 import { COUNTRIES, fiatMajor, fiatSymbol, fiatText, majorText } from "../lib/countries";
 import { formatUsdc, minorPerMajor, parseQr, quote as priceOrder } from "@qrpay/sdk";
 import {
@@ -52,6 +53,8 @@ interface Rates {
   upstreamAt: string | null;
   fetchedAt: number;
   stale: boolean;
+  /** Currencies with no usable rate right now, and why (INR fails apart from the rest). */
+  unavailable?: Record<string, string>;
 }
 
 type Status =
@@ -71,7 +74,9 @@ type Status =
 
 function PayInner() {
   const router = useRouter();
-  const params = useSearchParams();
+  const search = useSearchParams();
+  /** What the scanner handed over (lib/pay-handoff). */
+  const params = useMemo(() => handedOff(search), [search]);
   const pa = params.get("pa") ?? "";
   /**
    * The shop's own QR payload, for codes that are paid by scanning (all
@@ -403,7 +408,10 @@ function PayInner() {
       if (!conn) throw new Error("Connect a wallet first");
       if (!quoted)
         throw new Error(
-          rateError ?? "No exchange rate yet. Wait a moment and try again.",
+          rateError ??
+            (rates?.unavailable?.[ccyCode]
+              ? `No usable ${ccyCode} rate right now, so nothing can be priced. Try again shortly.`
+              : "No exchange rate yet. Wait a moment and try again."),
         );
       const usdcUnits = quoted.usdcUnits;
       // Minor units are NOT always hundredths: dong and rupiah are quoted
@@ -1428,8 +1436,9 @@ function IdentityStep({
       <div className="text-sm text-[color:var(--text-muted)] mb-5 max-w-prose">
         Needed once per wallet before your first payment. It gives this wallet a
         history that merchants can see, signed by an identifier only you control.
-        Your wallet asks you to approve it, and it costs a small network fee. Then
-        your payment goes through.
+        Your wallet asks you to approve a few times: a signature that unlocks your
+        identity, then two small transactions, each with a network fee. Then your
+        payment goes through.
       </div>
       <button
         onClick={onContinue}
@@ -1723,9 +1732,16 @@ function Warn() {
   );
 }
 
+const noSubscribe = () => () => {};
+
 export default function PayPage() {
+  // The order's details are after "#", which only the browser can read, so
+  // the server (and the first render that hydrates it) shows the fallback.
+  const inBrowser = useSyncExternalStore(noSubscribe, () => true, () => false);
+  const loading = <div className="p-10 text-center">Loading…</div>;
+  if (!inBrowser) return loading;
   return (
-    <Suspense fallback={<div className="p-10 text-center">Loading…</div>}>
+    <Suspense fallback={loading}>
       <PayInner />
     </Suspense>
   );
