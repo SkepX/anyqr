@@ -1,0 +1,13 @@
+{
+  "name": "anyqr-wallet-example",
+  "private": true,
+  "type": "module",
+  "description": "Paying a shop's QR code through anyqr from a CIP-30 wallet.",
+  "scripts": {
+    "test:preprod": "node test-preprod.mjs"
+  },
+  "dependencies": {
+    "@lucid-evolution/lucid": "^0.4.29",
+    "@qrpay/sdk": "^0.1.0"
+  }
+}

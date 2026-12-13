@@ -1,6 +1,28 @@
 {
   "name": "@qrpay/sdk",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "description": "Pay any local QR code (UPI, Pix, QRIS, PromptPay and more) from Cardano stablecoins: place, take and settle anyqr escrow orders from a CIP-30 wallet.",
+  "keywords": [
+    "cardano",
+    "cip-30",
+    "stablecoin",
+    "escrow",
+    "upi",
+    "pix",
+    "qr",
+    "payments",
+    "anyqr"
+  ],
+  "license": "MIT",
+  "homepage": "https://anyqr.cash",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SkepX/anyqr.git",
+    "directory": "sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/SkepX/anyqr/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -17,10 +39,19 @@
   "files": [
     "dist"
   ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "embed-escrow": "node scripts/embed-escrow.mjs",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "@lucid-evolution/lucid": "^0.4.29",

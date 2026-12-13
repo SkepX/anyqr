@@ -4,7 +4,8 @@ export * from "./provider.js";
 export * from "./tag.js";
 export * from "./resolution.js";
 export * from "./settlement.js";
-export type { Settlement } from "./blueprint.js";
+export type { EscrowParams, Settlement } from "./escrow.js";
+export { applyEscrowParams } from "./escrow.js";
 export * from "./qr/index.js";
 export * from "./quote.js";
 export * from "./crypto/ecies.js";
@@ -12,6 +13,10 @@ export * from "./adoption.js";
 export * from "./orderhistory.js";
 export * from "./errors.js";
 export * from "./client.js";
+export { DEPLOYMENTS, anyqrClient, deploymentValidator } from "./deployments.js";
+export type { AnyqrClientOptions, Deployment } from "./deployments.js";
+export { ESCROW_CODE } from "./escrow-code.js";
+export { merchantAddressOf } from "./merchant-address.js";
 // NOTE: blueprint.js is NOT re-exported here because it imports node:fs.
 // Server code imports it directly from "@qrpay/sdk/blueprint" (see below).
 

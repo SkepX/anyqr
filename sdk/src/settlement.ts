@@ -9,7 +9,7 @@
  * another. So there is one reader, here.
  */
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
-import type { Settlement } from "./blueprint.js";
+import type { Settlement } from "./escrow.js";
 import type { Network } from "./network.js";
 
 type Env = Readonly<Record<string, string | undefined>>;

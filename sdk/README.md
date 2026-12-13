@@ -4,9 +4,83 @@ Everything needed to place, take and settle an anyqr order on Cardano, plus
 the QR, pricing, identity and measurement pieces around it. No server, no
 hosted API: it talks to a Cardano provider and signs with a CIP-30 wallet.
 
-```ts
-import { createClient, placeOrder, parseQr, quote, minorPerMajor } from "@qrpay/sdk";
+```sh
+npm install @qrpay/sdk @lucid-evolution/lucid
 ```
+
+## Integrating a wallet
+
+A wallet that lets its user pay a shop's QR code needs three things from
+this package: the live escrow, the order actions, and the QR and pricing
+helpers. [`examples/wallet/pay-a-qr.mjs`](https://github.com/SkepX/anyqr/tree/main/sdk/examples/wallet/pay-a-qr.mjs) is the whole
+integration in about a hundred lines.
+
+**Connect.** Any Lucid provider, and the wallet the user already has:
+
+```ts
+import { Lucid, Blockfrost } from "@lucid-evolution/lucid";
+import { anyqrClient } from "@qrpay/sdk";
+
+const lucid = await Lucid(new Blockfrost(url, projectId), "Mainnet");
+lucid.selectWallet.fromAPI(await window.cardano.lace.enable()); // any CIP-30 wallet
+const anyqr = anyqrClient(lucid); // anyqr's live escrow on this network
+```
+
+`anyqrClient` builds the escrow from the code shipped in this package and
+the parameters in `DEPLOYMENTS`, and refuses to run unless the result is the
+script merchants watch. Orders placed through it appear on anyqr.cash's
+order board like any other; nothing goes through an anyqr server.
+
+**Pay.** The user signs three transactions:
+
+1. `parseQr(text)` reads the code (UPI, Pix, QRIS, PromptPay, VietQR,
+   QR Ph, and the Argentine, Peruvian, Colombian and Ecuadorian schemes).
+2. `quote({ fiatMinor, minorPerMajor, localPerUsd, merchantSpreadBps, protocolFeeBps })`
+   prices it. The rate is yours to choose; a merchant accepts only if it
+   suits them.
+3. `placeOrder(anyqr).execute({ orderId, usdcAmount, fiatAmount, fiatCurrency })`
+   locks the stablecoin. **User signs.**
+4. `anyqr.waitForStatus(orderId, "Accepted")` until a merchant takes it, or
+   `cancelUnaccepted` to take the money back.
+5. `setPaymentAddr(anyqr).execute({ orderId, encrypted: encryptForMerchant(text, order.datum.merchant_pubkey) })`
+   sends the shop's code to that merchant only. **User signs.**
+6. The merchant pays the shop from their bank app, and the shop's screen
+   shows it.
+7. `confirmAndRelease(anyqr).execute({ orderId, merchantAddress: await merchantAddressOf(order, "Mainnet") })`
+   confirms, and the escrow pays the merchant in the same transaction.
+   **User signs.** Only the user can say the shop was paid, so never call
+   this from a timer.
+
+If the merchant goes quiet after accepting, `refund` returns the money after
+the complete deadline. If the two disagree, `raiseDispute`, and two of the
+three resolvers rule.
+
+**Fees.** 0.25% of the order to anyqr, taken when the escrow pays out, plus
+each transaction's network fee, paid by whoever signs it: about 0.53 ADA
+each, because the escrow script travels inside every escrow transaction.
+The buyer signs three, so about 1.6 ADA an order (Preprod, 13 December 2026).
+
+**Try it on Preprod.** [`test-preprod.mjs`](https://github.com/SkepX/anyqr/tree/main/sdk/examples/wallet/test-preprod.mjs) runs the
+integration end to end with `cip30-test-wallet.mjs`, a CIP-30 wallet over a
+test seed that answers the same calls, in the same encodings, as Lace or
+Eternl. A stand-in merchant accepts the order, opens the shop's code and
+"pays" it, and the test checks what the merchant and the fee address
+received.
+
+```sh
+# in a clone of github.com/SkepX/anyqr
+cd sdk/examples/wallet && npm install
+BUYER_SEED_FILE=buyer.seed MERCHANT_SEED_FILE=merchant.seed npm run test:preprod
+```
+
+Both wallets need test ADA; the buyer also needs tUSDM, Preprod's
+stablecoin.
+
+**Providers.** Any Lucid provider works. `chainProvider` pairs a
+Blockfrost-style provider with Koios as a fallback. `merchantAddressOf` asks
+Koios, which needs no key but answers no cross-origin requests: from a web
+page, pass `{ koios: "<your proxy>" }`. An extension or a server can call it
+directly.
 
 ## Prepare and execute
 
@@ -51,8 +125,9 @@ The other redeemers are the ways out:
 | `markPaid` | merchant | they sent the cash and the user has gone quiet |
 | `complete` | anyone | after `markPaid`'s dispute window, pays the merchant |
 | `refund` | user | the merchant accepted and then did nothing |
-| `raiseDispute` | either | freeze the escrow for an admin |
-| `resolveDispute` | admin | pay the buyer or the merchant, in full |
+| `raiseDispute` | either | freeze the escrow for the resolvers |
+| `resolveDispute` | two of three resolvers | pay the buyer or the merchant, in full |
+| `timeoutRefund` | anyone | 48 hours after a dispute nobody ruled on, back to the buyer |
 
 `complete` checks no signature — the escrow can only reach the merchant
 named in the datum, so who submits it is irrelevant. In practice the
