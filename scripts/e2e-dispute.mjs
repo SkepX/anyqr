@@ -288,6 +288,32 @@ check(
   ).length === 1,
 );
 
+// The order's own ADA, the deposits the buyer and merchant put in, follows
+// the coins: the buyer gets all of it less the network fee, and the wallet
+// that built the ruling pays nothing and keeps nothing. It used to keep the
+// change, which on a mainnet ruling was 1.88 ADA of the order's 3.56.
+const lovelaceOf = (o) => Number((o?.amount ?? []).find((a) => a.unit === "lovelace")?.quantity ?? 0);
+const resolveInfo = await bf(`/txs/${resolveTx.txHash}`);
+const escrowIn = (relUtxos?.inputs ?? []).filter((i) => !i.collateral && (i.amount ?? []).some((a) => a.unit === unit));
+// Blockfrost lists the collateral return among the outputs, flagged; it
+// exists only if the scripts fail, and goes back to the builder.
+const buyerOuts = (relUtxos?.outputs ?? []).filter((o) => !o.collateral && o.address === userAddr);
+const toBuyer = buyerOuts.reduce((n, o) => n + lovelaceOf(o), 0);
+check(
+  "resolved: the order's ADA goes to the buyer, less the fee, in one output",
+  escrowIn.length === 1 && buyerOuts.length === 1 && toBuyer === lovelaceOf(escrowIn[0]) - Number(resolveInfo?.fees),
+  `buyer got ${toBuyer} in ${buyerOuts.length} output(s), order held ${lovelaceOf(escrowIn[0])}, fee ${resolveInfo?.fees}`,
+);
+check(
+  "resolved: a failed ruling would return the collateral to its builder",
+  (relUtxos?.outputs ?? []).filter((o) => o.collateral).every((o) => o.address === adminAddr),
+);
+check(
+  "resolved: the ruling's builder neither paid in nor took out",
+  !(relUtxos?.inputs ?? []).some((i) => !i.collateral && i.address === adminAddr) &&
+    !(relUtxos?.outputs ?? []).some((o) => !o.collateral && o.address === adminAddr),
+);
+
 // The ruling's evidence hash is on chain, in the transaction the resolvers
 // signed — so it cannot later be attached to evidence it did not see.
 const meta = await bf(`/txs/${resolveTx.txHash}/metadata`);

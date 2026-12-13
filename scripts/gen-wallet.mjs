@@ -1,11 +1,15 @@
-// Generate a fresh Preprod wallet, print the address, save seed to disk.
-// Usage: node scripts/gen-wallet.mjs <name>
+// Generate a fresh wallet on the configured chain, print the address, save
+// the seed to disk.
+// Usage: CARDANO_NETWORK=Preprod node scripts/gen-wallet.mjs <name>
 import { writeFileSync, existsSync, mkdirSync } from "node:fs";
 import {
   Blockfrost,
   Lucid,
   generateSeedPhrase,
 } from "@lucid-evolution/lucid";
+import { blockfrostUrl, parseNetwork } from "@qrpay/sdk";
+
+const net = parseNetwork(process.env.CARDANO_NETWORK);
 
 const NAME = process.argv[2] ?? "user";
 const OUT_DIR = new URL("../.wallets/", import.meta.url).pathname;
@@ -23,10 +27,7 @@ if (!key) {
   process.exit(1);
 }
 
-const lucid = await Lucid(
-  new Blockfrost("https://cardano-preprod.blockfrost.io/api/v0", key),
-  "Preprod",
-);
+const lucid = await Lucid(new Blockfrost(blockfrostUrl(net), key), net);
 
 const seed = generateSeedPhrase();
 lucid.selectWallet.fromSeed(seed);

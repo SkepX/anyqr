@@ -5,6 +5,11 @@
   "type": "module",
   "dependencies": {
     "@lucid-evolution/lucid": "^0.4.29",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@qrpay/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "signify-ts": "^0.4.1"
   }
 }
