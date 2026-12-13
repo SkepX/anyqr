@@ -64,6 +64,20 @@ export function floorSchedule(): FloorSchedule[] {
   ];
 }
 
+/**
+ * When counting begins, in milliseconds: the start of mainnet epoch 674 on
+ * 15 December 2026, the entry epoch before the first floored one (675).
+ *
+ * Everything before it is our own testing and launch, so it is left out of
+ * every number and only its count is reported. A time rather than an epoch
+ * number, because Preprod numbers its epochs differently. Overridable (an
+ * ISO time) for the same reason as the floors above.
+ */
+export function measuringFrom(): number {
+  const at = Date.parse(process.env.ANYQR_MEASURE_FROM ?? "2026-12-15T21:44:51Z");
+  return Number.isFinite(at) ? at : Date.parse("2026-12-15T21:44:51Z");
+}
+
 export interface IndexedTx {
   txHash: string;
   epoch: number;
@@ -83,6 +97,10 @@ export interface IndexerResult {
   network: string;
   footprint: ReturnType<typeof footprint>;
   generatedAt: number;
+  /** Counting starts here (ms); see `measuringFrom`. */
+  measuringFrom: number;
+  /** Tagged transactions before `measuringFrom`: listed by count, never counted. */
+  beforeMeasuring: number;
   totals: Adoption["totals"];
   epochs: Adoption["epochs"];
   /** Excluded because a wallet we control paid. */
@@ -186,10 +204,12 @@ export async function indexFootprint(max = 20_000): Promise<IndexerResult> {
   for (const [txHash, v] of Object.entries(store.identity))
     if ("tx" in v) counted.push(v.tx);
     else nonConformant.push({ txHash, problems: v.problems });
-  // Newest first, as the chain listed them.
-  const all = [...tagged, ...counted].sort((a, b) => b.blockTime - a.blockTime);
+  // Newest first, as the chain listed them. Block times are in seconds.
+  const from = measuringFrom();
+  const everything = [...tagged, ...counted].sort((a, b) => b.blockTime - a.blockTime);
+  const all = everything.filter((t) => t.blockTime * 1000 >= from);
   const warning =
-    all.length === 0
+    everything.length === 0
       ? "no tagged transactions found for the declared footprint"
       : undefined;
 
@@ -224,6 +244,8 @@ export async function indexFootprint(max = 20_000): Promise<IndexerResult> {
     network: network(),
     footprint: fp,
     generatedAt: Date.now(),
+    measuringFrom: from,
+    beforeMeasuring: everything.length - all.length,
     totals: adoption.totals,
     epochs: adoption.epochs,
     excludedOwnWalletTxs: adoption.excludedOwnWalletTxs,

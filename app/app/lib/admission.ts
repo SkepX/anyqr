@@ -1,4 +1,3 @@
-import { parseNetwork } from "@qrpay/sdk";
 
 /**
  * Who anyqr admits as a merchant.
@@ -29,21 +28,17 @@ export const CLAIM_MEANING: Record<string, string> = {
 };
 
 /**
- * Enforced on Mainnet, advisory on Preprod.
+ * Advisory on both networks: nothing acts on admission.
  *
- * Preprod exists to exercise the flow, and the demo wallets have no bank
- * accounts to prove. The desk states which mode it is in rather than
- * quietly behaving differently in the two places.
+ * It was meant to be enforced on Mainnet, but the order board never read
+ * it, so a desk without a proof could see and accept orders while its
+ * settings card said anyqr would not route it any. The decision on 3
+ * December 2026 was to let merchants in before a bank-account proof
+ * exists, so the card now says what the app does. Enforcing it means
+ * making the board filter on `admission` first, then returning true here.
  */
 export function admissionEnforced(): boolean {
-  try {
-    return parseNetwork(process.env.NEXT_PUBLIC_CARDANO_NETWORK) === "Mainnet";
-  } catch {
-    // An unreadable network is not a licence to skip the check. Fail to
-    // the strict side: a desk that cannot tell where it is should not be
-    // taking orders on the assumption it is a testnet.
-    return true;
-  }
+  return false;
 }
 
 export interface AdmissionInput {

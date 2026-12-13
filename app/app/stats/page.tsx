@@ -49,6 +49,10 @@ interface Indexed {
   network: string;
   footprint: Footprint;
   generatedAt: number;
+  /** Counting starts here (ms). */
+  measuringFrom: number;
+  /** Tagged transactions before it: never counted. */
+  beforeMeasuring: number;
   totals: { stablecoins: Totals; identity: Totals };
   epochs: EpochRow[];
   excludedOwnWalletTxs: number;
@@ -73,6 +77,17 @@ const TARGETS = {
 };
 
 const ada = (lovelace: string) => (Number(lovelace) / 1_000_000).toFixed(2);
+
+/** "15 December 2026, 21:44 UTC". */
+const utc = (ms: number) =>
+  `${new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(ms)} UTC`;
 
 export default function StatsPage() {
   const [data, setData] = useState<Indexed | null>(null);
@@ -139,6 +154,29 @@ export default function StatsPage() {
 
         {data && (
           <>
+            <div className="callout mb-8 text-sm leading-relaxed">
+              {data.generatedAt < data.measuringFrom ? (
+                <>
+                  <span className="font-medium">
+                    Counting starts {utc(data.measuringFrom)}
+                  </span>
+                  , the start of the measurement window. Until then every number
+                  here stays at zero.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">Counting since {utc(data.measuringFrom)}</span>
+                  , the start of the measurement window.
+                </>
+              )}
+              {data.beforeMeasuring > 0 &&
+                ` The ${data.beforeMeasuring} tagged transaction${
+                  data.beforeMeasuring === 1 ? "" : "s"
+                } before it, our own testing and launch, ${
+                  data.beforeMeasuring === 1 ? "is" : "are"
+                } not counted.`}
+            </div>
+
             <div className="grid sm:grid-cols-2 gap-3 mb-8">
               {(["stablecoins", "identity"] as const).map((k) => {
                 const t = data.totals[k];
@@ -252,7 +290,9 @@ export default function StatsPage() {
             </h2>
             {data.transactions.length === 0 && (
               <div className="card text-sm text-[color:var(--text-muted)]">
-                Nothing tagged at the escrow address yet.
+                {data.generatedAt < data.measuringFrom
+                  ? "Nothing counted yet: the window has not opened."
+                  : "Nothing tagged at the escrow address yet."}
               </div>
             )}
             <div className="flex flex-col gap-1.5">
