@@ -1,0 +1,19 @@
+# Recorded footage, renders and tool caches: large, and rebuilt from the takes.
+recorder/node_modules/
+recorder/takes/
+recorder/*.log
+anyqr-demo/assets/takes/
+anyqr-demo/assets/bgm/
+anyqr-demo/renders/
+anyqr-demo/.hyperframes/
+anyqr-demo/audio_request.json
+anyqr-demo/audio_meta.json
+*.log
+
+# Bundles, previews and editor caches: rebuilt locally, too large to keep.
+*.zip
+anyqr-demo/.thumbnails/
+anyqr-demo/.waveform-cache/
+anyqr-demo/.media/
+recorder/probe/
+recorder/*.done

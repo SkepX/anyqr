@@ -1,0 +1,85 @@
+<template>
+  <style>
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+#root{position:absolute;inset:0;background:#fafaf7;overflow:hidden;color:#0a0a0a;font-family:'Geist',sans-serif}
+.cam{position:absolute;inset:0;transform-origin:0 0}
+.phone{position:absolute;left:1240px;top:104px;width:418px;height:872px;background:#0a0a0a;border-radius:52px;padding:14px;box-shadow:0 30px 60px rgba(0,0,0,.18)}
+.phone .screen{position:relative;width:390px;height:844px;border-radius:40px;overflow:hidden;background:#fafaf7}
+.screen video,.view video{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.brw{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.browser{position:absolute;left:660px;top:150px;width:1440px;height:952px;background:#fff;border:1.5px solid #0a0a0a;border-radius:14px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.16);transform-origin:0 0;transform:scale(0.8)}
+.browser .bar{height:52px;background:#f2f1ec;border-bottom:1.5px solid #d9d7cf;display:flex;align-items:center;padding:0 20px;gap:9px}
+.bar i{width:13px;height:13px;border-radius:50%;background:#d9d7cf;display:block}
+.bar .url{margin-left:24px;width:640px;height:32px;border-radius:8px;background:#fff;border:1px solid #d9d7cf;font-family:'Geist Mono',monospace;font-size:17px;color:#57564f;display:flex;align-items:center;padding:0 14px}
+.browser .view{position:relative;width:1440px;height:900px;overflow:hidden;background:#fafaf7}
+.cursor{position:absolute;left:0;top:0;width:30px;height:42px;z-index:20}
+.ring{position:absolute;left:0;top:0;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;border:5px solid #c6ff00;opacity:0;z-index:19}
+.tap{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(10,10,10,.2);border:2px solid #fff;opacity:0;z-index:20}
+.title{position:absolute;z-index:5;isolation:isolate;font-family:'Instrument Serif',serif;font-size:92px;line-height:1.04;letter-spacing:-.02em}
+.title .w{display:inline-block}
+.title .hi{background-image:linear-gradient(#c6ff00,#c6ff00);background-repeat:no-repeat;background-position:0 86%;background-size:calc(var(--hi,0) * 100%) 58%;padding:0 8px;margin:0 -8px}
+.col{position:absolute;left:0;top:0;height:1080px;z-index:4;background:#fafaf7}
+#merchant-phone,#settle-phone{z-index:6}
+.who{position:absolute;z-index:5;font-family:'Geist Mono',monospace;font-size:28px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#57564f}
+.sub{position:absolute;z-index:5;font-size:34px;color:#57564f;line-height:1.35}
+.tblock{position:absolute;z-index:5}
+.tblock .title{position:relative}
+.tblock .sub{position:relative;margin-top:26px}
+.chapter{position:absolute;inset:0;z-index:30;background:#fafaf7;display:flex;align-items:center;justify-content:center;text-align:center}
+.chapter .title{position:relative;font-size:140px;max-width:1500px}
+.chip{position:absolute;z-index:25;left:0;top:0;padding:14px 22px;background:#fff;border:1.5px solid #0a0a0a;border-radius:12px;font-family:'Geist Mono',monospace;font-size:36px;font-weight:500;box-shadow:0 14px 30px rgba(0,0,0,.14);white-space:nowrap}
+.chip b{background:#c6ff00;padding:0 8px;margin-left:10px;font-weight:500}
+  </style>
+  <div id="root" data-composition-id="reclaim" data-width="1920" data-height="1080">
+    <div class="cam" id="reclaim-cam">
+    <div class="phone" id="reclaim-phone" data-layout-allow-overflow><div class="screen">
+      <video id="reclaim-v2" class="clip" src="assets/takes/s2-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="2.4" data-duration="7.615" data-media-start="11.512" data-playback-rate="1.5"></video>
+      <div id="reclaim-tap3" class="tap" style="left:195px;top:510.617px"></div>
+      <video id="reclaim-v5" class="clip" src="assets/takes/s2-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="10.015" data-duration="4.639" data-media-start="647.488"></video>
+      <div id="reclaim-tap6" class="tap" style="left:310.055px;top:153.523px"></div>
+      <video id="reclaim-v8" class="clip" src="assets/takes/s2-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="14.654" data-duration="4.473" data-media-start="652.127" data-playback-rate="2.5"></video>
+    </div></div>
+    </div>
+    <div id="reclaim-c1" class="chapter clip" data-start="0" data-duration="2.8"><div class="title"><span class="w">What</span> <span class="w">if</span> <span class="w hi">nobody</span> <span class="w">accepts?</span></div></div>
+    <div id="reclaim-t9-b" class="tblock clip" data-start="2.8" data-duration="7.115" style="left:150px;top:380px;width:940px"><div id="reclaim-t9" class="title"><span class="w">Your</span> <span class="w">money</span> <span class="w">waits</span> <span class="w">in</span> <span class="w hi">escrow</span></div><div id="reclaim-t9-s" class="sub">Merchants have 10 minutes to accept.</div></div>
+    <div id="reclaim-t10-b" class="tblock clip" data-start="10.015" data-duration="3.639" style="left:150px;top:380px;width:940px"><div id="reclaim-t10" class="title"><span class="w">10</span> <span class="w">minutes</span> <span class="w">later</span></div><div id="reclaim-t10-s" class="sub">Nobody took it.</div></div>
+    <div id="reclaim-t13-b" class="tblock clip" data-start="13.754" data-duration="5.373" style="left:150px;top:380px;width:940px"><div id="reclaim-t13" class="title"><span class="w">Take</span> <span class="w">it</span> <span class="w hi">back</span></div><div id="reclaim-t13-s" class="sub">One tap. The contract returns it to your wallet.</div></div>
+    <div id="reclaim-w14" class="who clip" data-start="2.8" data-duration="16.327" style="left:150px;top:318px">Buyer</div>
+    <audio id="reclaim-fx11" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="2.321" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="reclaim-fx4" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="3.06" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="reclaim-fx7" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="14.064" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="reclaim-fx12" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="14.167" data-duration="0.72" data-volume="0.6" data-track-index="8"></audio>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    gsap.utils.toArray("#reclaim-c1 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},0.1+i*.08));
+    tl.fromTo("#reclaim-c1 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},0.7);
+    tl.fromTo("#reclaim-c1",{yPercent:0},{yPercent:-100,duration:.5,ease:"power3.inOut",immediateRender:false},2.3);
+    tl.fromTo("#reclaim-tap3",{opacity:0,scale:.5},{opacity:1,scale:1,duration:.09,ease:"power2.out"},3.01);
+    tl.fromTo("#reclaim-tap3",{opacity:1,scale:1},{opacity:0,scale:1.25,duration:.3,ease:"power2.out",immediateRender:false},3.22);
+    tl.fromTo("#reclaim-tap6",{opacity:0,scale:.5},{opacity:1,scale:1,duration:.09,ease:"power2.out"},14.014);
+    tl.fromTo("#reclaim-tap6",{opacity:1,scale:1},{opacity:0,scale:1.25,duration:.3,ease:"power2.out",immediateRender:false},14.224);
+    gsap.utils.toArray("#reclaim-t9 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},2.85+i*.075));
+    tl.fromTo("#reclaim-t9 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},3.25);
+    tl.fromTo("#reclaim-t9",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},9.715);
+    tl.fromTo("#reclaim-t9-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},3.3);
+    tl.fromTo("#reclaim-t9-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},9.715);
+    gsap.utils.toArray("#reclaim-t10 .w").forEach((w,i)=>tl.fromTo(w,{color:"#d9d7cf"},{color:"#0a0a0a",duration:.18,ease:"power1.out"},10.065+i*.08));
+    tl.fromTo("#reclaim-t10",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},13.454);
+    tl.fromTo("#reclaim-t10-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},10.515);
+    tl.fromTo("#reclaim-t10-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},13.454);
+    gsap.utils.toArray("#reclaim-t13 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},13.804+i*.075));
+    tl.fromTo("#reclaim-t13 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},14.204);
+    tl.fromTo("#reclaim-t13",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},18.927);
+    tl.fromTo("#reclaim-t13-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},14.254);
+    tl.fromTo("#reclaim-t13-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},18.927);
+    tl.fromTo("#reclaim-w14",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},2.85);
+    tl.fromTo("#reclaim-w14",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},18.927);
+    window.__timelines["reclaim"] = tl;
+  </script>
+</template>

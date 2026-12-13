@@ -1,0 +1,94 @@
+<template>
+  <style>
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+#root{position:absolute;inset:0;background:#fafaf7;overflow:hidden;color:#0a0a0a;font-family:'Geist',sans-serif}
+.who{position:absolute;font-family:'Geist Mono',monospace;font-size:28px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#57564f}
+.big{position:absolute;font-family:'Instrument Serif',serif;line-height:1.04;letter-spacing:-.02em}
+.big .w{display:inline-block}
+.hi{background-image:linear-gradient(#c6ff00,#c6ff00);background-repeat:no-repeat;background-position:0 86%;background-size:calc(var(--hi,0) * 100%) 58%;padding:0 8px;margin:0 -8px}
+.cap{position:absolute;font-size:38px;line-height:1.35;color:#57564f}
+#hook-title{left:150px;top:300px;width:780px;font-size:124px}
+#hook-live{left:150px;top:590px;width:760px}
+.chipc{position:absolute;width:400px;height:132px;background:#fff;border:1.5px solid #d9d7cf;border-radius:16px}
+.chipc.live{border-color:#0a0a0a;box-shadow:0 10px 24px rgba(0,0,0,.10)}
+.chipc .fl{position:absolute;left:20px;top:16px;font-size:44px;line-height:1}
+.chipc .nm{position:absolute;left:84px;top:16px;font-size:36px;font-weight:600;letter-spacing:-.01em}
+.chipc .rl{position:absolute;left:84px;top:72px;font-family:'Geist Mono',monospace;font-size:28px;color:#57564f}
+.chipc .tg{position:absolute;right:18px;top:20px;font-family:'Geist Mono',monospace;font-size:28px;color:#a8a6a0}
+.chipc.live .tg{color:#0a0a0a;background:#c6ff00;padding:0 10px;border-radius:6px}
+#hook-card{position:absolute;left:150px;top:150px;width:560px;height:780px;background:#fff;border:1.5px solid #0a0a0a;border-radius:22px;box-shadow:0 30px 60px rgba(0,0,0,.16);display:flex;flex-direction:column;align-items:center;padding:52px 56px 0;opacity:0}
+#hook-shop{font-size:46px;font-weight:600;letter-spacing:-.02em}
+#hook-sub{font-family:'Geist Mono',monospace;font-size:30px;color:#57564f;margin-top:10px}
+#hook-qr{width:420px;height:420px;margin-top:40px}
+#hook-qr img{width:100%;height:100%;display:block}
+#hook-amt{font-family:'Geist Mono',monospace;font-size:56px;font-weight:500;margin-top:36px}
+#hook-t2{left:770px;top:420px;width:440px;font-size:80px}
+#hook-phone{position:absolute;left:1240px;top:104px;width:418px;height:872px;background:#0a0a0a;border-radius:52px;padding:14px;box-shadow:0 30px 60px rgba(0,0,0,.18)}
+#hook-screen{width:390px;height:844px;border-radius:40px;overflow:hidden;background:#fafaf7;position:relative}
+#hook-screen video{position:absolute;left:0;top:0;width:390px;height:844px;display:block}
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div id="hook-title" class="big"><span class="w">Pay</span> <span class="w">any</span> <span class="w">local</span> <span class="w">QR</span><br /><span class="w">with</span> <span class="w hi">stablecoins</span></div>
+    <div id="hook-live" class="cap">Reads the local QR in ten countries. Merchants are joining country by country, starting with India.</div>
+    <div class="chipc live" id="hook-c0" style="left:960px;top:150px"><span class="fl">🇮🇳</span><span class="nm">India</span><span class="tg">live</span><span class="rl">UPI · ₹</span></div>
+    <div class="chipc live" id="hook-c1" style="left:1380px;top:150px"><span class="fl">🇧🇷</span><span class="nm">Brazil</span><span class="tg">live</span><span class="rl">PIX · R$</span></div>
+    <div class="chipc live" id="hook-c2" style="left:960px;top:300px"><span class="fl">🇮🇩</span><span class="nm">Indonesia</span><span class="tg">live</span><span class="rl">QRIS · Rp</span></div>
+    <div class="chipc live" id="hook-c3" style="left:1380px;top:300px"><span class="fl">🇻🇳</span><span class="nm">Vietnam</span><span class="tg">live</span><span class="rl">VietQR · ₫</span></div>
+    <div class="chipc live" id="hook-c4" style="left:960px;top:450px"><span class="fl">🇹🇭</span><span class="nm">Thailand</span><span class="tg">live</span><span class="rl">PromptPay · ฿</span></div>
+    <div class="chipc live" id="hook-c5" style="left:1380px;top:450px"><span class="fl">🇵🇭</span><span class="nm">Philippines</span><span class="tg">live</span><span class="rl">QRPh · ₱</span></div>
+    <div class="chipc live" id="hook-c6" style="left:960px;top:600px"><span class="fl">🇵🇪</span><span class="nm">Peru</span><span class="tg">live</span><span class="rl">Yape · S/</span></div>
+    <div class="chipc live" id="hook-c7" style="left:1380px;top:600px"><span class="fl">🇨🇴</span><span class="nm">Colombia</span><span class="tg">live</span><span class="rl">Nequi · $</span></div>
+    <div class="chipc live" id="hook-c8" style="left:960px;top:750px"><span class="fl">🇪🇨</span><span class="nm">Ecuador</span><span class="tg">live</span><span class="rl">DeUna · $</span></div>
+    <div class="chipc live" id="hook-c9" style="left:1380px;top:750px"><span class="fl">🇦🇷</span><span class="nm">Argentina</span><span class="tg">live</span><span class="rl">MercadoPago · $</span></div>
+    <div id="hook-card" data-layout-allow-overflow>
+      <div id="hook-shop">Demo Café</div>
+      <div id="hook-sub">democafe@anyqr · UPI</div>
+      <div id="hook-qr"><img src="assets/qr-democafe.svg" alt="" /></div>
+      <div id="hook-amt">₹20.00</div>
+    </div>
+    <div id="hook-t2" class="big"><span class="w">Any</span> <span class="w">shop.</span> <span class="w">Any</span> <span class="w">local</span> <span class="w">QR.</span></div>
+    <div id="hook-phone" data-layout-allow-overflow><div id="hook-screen">
+      <video id="hook-v" class="clip" src="assets/takes/s0-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="5.4" data-duration="4.6" data-media-start="4.042"></video>
+    </div></div>
+    <audio id="hook-fx1" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="0.663" data-duration="0.72" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="hook-fx2" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="4.921" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="hook-fx3" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="5.421" data-duration="0.575" data-volume="0.45" data-track-index="8"></audio>
+    <audio id="hook-fx4" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="9.171" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#hook-title .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},0.4);
+    tl.fromTo("#hook-c2",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},0.7);
+    tl.fromTo("#hook-c3",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},0.79);
+    tl.fromTo("#hook-c4",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},0.88);
+    tl.fromTo("#hook-c5",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},0.97);
+    tl.fromTo("#hook-c6",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},1.06);
+    tl.fromTo("#hook-c7",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},1.15);
+    tl.fromTo("#hook-c8",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},1.24);
+    tl.fromTo("#hook-c9",{opacity:0,scale:.92},{opacity:1,scale:1,duration:.22,ease:"power3.out"},1.33);
+    tl.fromTo("#hook-live",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},0.7);
+    tl.fromTo("#hook-title",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},4.7);
+    tl.fromTo("#hook-live",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},4.7);
+    tl.fromTo("#hook-c1",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.72);
+    tl.fromTo("#hook-c2",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.74);
+    tl.fromTo("#hook-c3",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.76);
+    tl.fromTo("#hook-c4",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.78);
+    tl.fromTo("#hook-c5",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.8);
+    tl.fromTo("#hook-c6",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.82);
+    tl.fromTo("#hook-c7",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.84);
+    tl.fromTo("#hook-c8",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.86);
+    tl.fromTo("#hook-c9",{opacity:1},{opacity:0,duration:.2,ease:"power2.in",immediateRender:false},4.88);
+    tl.fromTo("#hook-c0",{opacity:1,scale:1},{opacity:0,scale:1.25,duration:.3,ease:"power2.in",immediateRender:false},4.95);
+    tl.fromTo("#hook-card",{x:730,y:-324,scale:.3,opacity:0},{x:0,y:0,scale:1,opacity:1,duration:.65,ease:"expo.out",immediateRender:false},5.0);
+    tl.fromTo("#hook-phone",{y:1000},{y:0,duration:.7,ease:"expo.out"},5.5);
+    gsap.utils.toArray("#hook-t2 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},5.9+i*.075));
+    tl.fromTo("#hook-t2",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},9);
+    tl.fromTo("#hook-card",{x:0,y:0,scale:1,opacity:1,filter:"blur(0px)"},{x:1090,y:60,scale:.18,opacity:0,filter:"blur(6px)",duration:.55,ease:"power3.in",immediateRender:false},9.25);
+    window.__timelines["hook"] = tl;
+  </script>
+</template>

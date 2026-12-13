@@ -1,0 +1,93 @@
+<template>
+  <style>
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+#root{position:absolute;inset:0;background:#fafaf7;overflow:hidden;color:#0a0a0a;font-family:'Geist',sans-serif}
+.cam{position:absolute;inset:0;transform-origin:0 0}
+.phone{position:absolute;left:1240px;top:104px;width:418px;height:872px;background:#0a0a0a;border-radius:52px;padding:14px;box-shadow:0 30px 60px rgba(0,0,0,.18)}
+.phone .screen{position:relative;width:390px;height:844px;border-radius:40px;overflow:hidden;background:#fafaf7}
+.screen video,.view video{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.brw{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.browser{position:absolute;left:660px;top:150px;width:1440px;height:952px;background:#fff;border:1.5px solid #0a0a0a;border-radius:14px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.16);transform-origin:0 0;transform:scale(0.8)}
+.browser .bar{height:52px;background:#f2f1ec;border-bottom:1.5px solid #d9d7cf;display:flex;align-items:center;padding:0 20px;gap:9px}
+.bar i{width:13px;height:13px;border-radius:50%;background:#d9d7cf;display:block}
+.bar .url{margin-left:24px;width:640px;height:32px;border-radius:8px;background:#fff;border:1px solid #d9d7cf;font-family:'Geist Mono',monospace;font-size:17px;color:#57564f;display:flex;align-items:center;padding:0 14px}
+.browser .view{position:relative;width:1440px;height:900px;overflow:hidden;background:#fafaf7}
+.cursor{position:absolute;left:0;top:0;width:30px;height:42px;z-index:20}
+.ring{position:absolute;left:0;top:0;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;border:5px solid #c6ff00;opacity:0;z-index:19}
+.tap{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(10,10,10,.2);border:2px solid #fff;opacity:0;z-index:20}
+.title{position:absolute;z-index:5;isolation:isolate;font-family:'Instrument Serif',serif;font-size:92px;line-height:1.04;letter-spacing:-.02em}
+.title .w{display:inline-block}
+.title .hi{background-image:linear-gradient(#c6ff00,#c6ff00);background-repeat:no-repeat;background-position:0 86%;background-size:calc(var(--hi,0) * 100%) 58%;padding:0 8px;margin:0 -8px}
+.col{position:absolute;left:0;top:0;height:1080px;z-index:4;background:#fafaf7}
+#merchant-phone,#settle-phone{z-index:6}
+.who{position:absolute;z-index:5;font-family:'Geist Mono',monospace;font-size:28px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#57564f}
+.sub{position:absolute;z-index:5;font-size:34px;color:#57564f;line-height:1.35}
+.tblock{position:absolute;z-index:5}
+.tblock .title{position:relative}
+.tblock .sub{position:relative;margin-top:26px}
+.chapter{position:absolute;inset:0;z-index:30;background:#fafaf7;display:flex;align-items:center;justify-content:center;text-align:center}
+.chapter .title{position:relative;font-size:140px;max-width:1500px}
+.chip{position:absolute;z-index:25;left:0;top:0;padding:14px 22px;background:#fff;border:1.5px solid #0a0a0a;border-radius:12px;font-family:'Geist Mono',monospace;font-size:36px;font-weight:500;box-shadow:0 14px 30px rgba(0,0,0,.14);white-space:nowrap}
+.chip b{background:#c6ff00;padding:0 8px;margin-left:10px;font-weight:500}
+  </style>
+  <div id="root" data-composition-id="trust" data-width="1920" data-height="1080">
+    <div class="cam" id="trust-cam">
+    <div class="brw" id="trust-br" data-layout-allow-overflow style="opacity:0"><div class="browser"><div class="bar"><i></i><i></i><i></i><div class="url" data-layout-ignore>anyqr-preprod.vercel.app/merchant</div></div><div class="view">
+      <video id="trust-v2" class="clip" src="assets/takes/s1-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="0.1" data-duration="4.5" data-media-start="17.224"></video>
+      <video id="trust-v3" class="clip" src="assets/takes/s1-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="4.6" data-duration="3.6" data-media-start="23.411"></video>
+      <video id="trust-v4" class="clip" src="assets/takes/s1-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="8.2" data-duration="4" data-media-start="29.31"></video>
+      <video id="trust-v7" class="clip" src="assets/takes/s1-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="12.2" data-duration="3.6" data-media-start="41.876"></video>
+      <video id="trust-v8" class="clip" src="assets/takes/s1-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="15.8" data-duration="3.5" data-media-start="127.55"></video>
+      <div id="trust-cur11" class="cursor"><svg viewBox="0 0 30 42" width="30" height="42"><path d="M2 2 L2 33 L10 25.5 L15.5 38.5 L21 36 L15.6 23.4 L26 23.4 Z" fill="#0a0a0a" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg></div><div id="trust-ring12" class="ring"></div>
+    </div></div></div>
+    </div>
+    <div class="col" style="width:640px"></div>
+    <div id="trust-t5-b" class="tblock clip" data-start="0.3" data-duration="4.2" style="left:150px;top:290px;width:470px"><div id="trust-t5" class="title" style="font-size:76px"><span class="w">Merchants</span> <span class="w">build</span> <span class="w">a</span> <span class="w hi">standing</span></div><div id="trust-t5-s" class="sub">Computed from counterparties’ signed stamps. Anyone can recompute it.</div></div>
+    <div id="trust-t6-b" class="tblock clip" data-start="4.6" data-duration="7.6" style="left:150px;top:290px;width:470px"><div id="trust-t6" class="title" style="font-size:76px"><span class="w">Their</span> <span class="w hi">identity</span> <span class="w">is</span> <span class="w">on</span> <span class="w">chain</span> <span class="w">too</span></div><div id="trust-t6-s" class="sub">Name, corridors and encryption key, as a CIP-0170 attestation.</div></div>
+    <div id="trust-t9-b" class="tblock clip" data-start="12.2" data-duration="7.1" style="left:150px;top:290px;width:470px"><div id="trust-t9" class="title" style="font-size:76px"><span class="w">They</span> <span class="w">sign</span> <span class="w">a</span> <span class="w">rate</span> <span class="w hi">quote</span></div><div id="trust-t9-s" class="sub">2.00% over the market rate, valid for a day. Buyers get the best one.</div></div>
+    <div id="trust-w15" class="who clip" data-start="0.3" data-duration="19" style="left:150px;top:228px">Merchant</div>
+    <audio id="trust-fx1" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="0.071" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="trust-fx13" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="7.01" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="trust-fx14" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="14.41" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="trust-fx10" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="16.113" data-duration="0.72" data-volume="0.55" data-track-index="7"></audio>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#trust-br",{x:900,opacity:0},{x:0,opacity:1,duration:.8,ease:"expo.out"},0.1);
+    tl.set("#trust-cam",{scale:1,x:0,y:0},0);
+    tl.fromTo("#trust-cam",{scale:1,x:0,y:0},{scale:2,x:-1253.6,y:-385.075,duration:1,ease:"power2.inOut",immediateRender:false},0.9);
+    tl.fromTo("#trust-cam",{scale:2,x:-1253.6,y:-385.075},{scale:2,x:-1253.6,y:-581.175,duration:0.9,ease:"power2.inOut",immediateRender:false},4.5);
+    gsap.utils.toArray("#trust-t5 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},0.35+i*.075));
+    tl.fromTo("#trust-t5 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},0.75);
+    tl.fromTo("#trust-t5",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},4.3);
+    tl.fromTo("#trust-t5-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},0.8);
+    tl.fromTo("#trust-t5-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},4.3);
+    gsap.utils.toArray("#trust-t6 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},4.65+i*.075));
+    tl.fromTo("#trust-t6 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},5.05);
+    tl.fromTo("#trust-t6",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},12);
+    tl.fromTo("#trust-t6-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},5.1);
+    tl.fromTo("#trust-t6-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},12);
+    tl.fromTo("#trust-cam",{scale:2,x:-1253.6,y:-581.175},{scale:1.9,x:-1128.92,y:-294.226,duration:0.9,ease:"power2.inOut",immediateRender:false},12.1);
+    gsap.utils.toArray("#trust-t9 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},12.25+i*.075));
+    tl.fromTo("#trust-t9 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},12.65);
+    tl.fromTo("#trust-t9",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},19.1);
+    tl.fromTo("#trust-t9-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},12.7);
+    tl.fromTo("#trust-t9-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},19.1);
+    tl.set("#trust-ring12",{opacity:0,scale:.3},0);
+    tl.set("#trust-cur11",{x:1300,y:820},0);
+    tl.fromTo("#trust-cur11",{x:1300,y:820},{x:481.227,y:431.685,duration:0.678,ease:"power2.inOut"},6.252);
+    tl.to("#trust-cur11",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},7.02);
+    tl.fromTo("#trust-ring12",{x:481.227,y:431.685,opacity:.95,scale:.3},{x:481.227,y:431.685,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},7.05);
+    tl.fromTo("#trust-cur11",{x:481.227,y:431.685},{x:583.094,y:263.763,duration:0.382,ease:"power2.inOut"},13.948);
+    tl.to("#trust-cur11",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},14.42);
+    tl.fromTo("#trust-ring12",{x:583.094,y:263.763,opacity:.95,scale:.3},{x:583.094,y:263.763,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},14.45);
+    tl.fromTo("#trust-w15",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},0.35);
+    tl.fromTo("#trust-w15",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},19.1);
+    window.__timelines["trust"] = tl;
+  </script>
+</template>

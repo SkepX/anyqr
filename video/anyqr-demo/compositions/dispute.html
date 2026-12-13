@@ -1,0 +1,218 @@
+<template>
+  <style>
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:'Geist';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/Geist-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:100 900;font-display:block;src:url('assets/fonts/GeistMono-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+2000-206F;}
+@font-face{font-family:'Instrument Serif';font-style:normal;font-weight:400;font-display:block;src:url('assets/fonts/InstrumentSerif-normal-latinext.woff2') format('woff2');unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C4;}
+#root{position:absolute;inset:0;background:#fafaf7;overflow:hidden;color:#0a0a0a;font-family:'Geist',sans-serif}
+.cam{position:absolute;inset:0;transform-origin:0 0}
+.phone{position:absolute;left:1240px;top:104px;width:418px;height:872px;background:#0a0a0a;border-radius:52px;padding:14px;box-shadow:0 30px 60px rgba(0,0,0,.18)}
+.phone .screen{position:relative;width:390px;height:844px;border-radius:40px;overflow:hidden;background:#fafaf7}
+.screen video,.view video{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.brw{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.browser{position:absolute;left:660px;top:150px;width:1440px;height:952px;background:#fff;border:1.5px solid #0a0a0a;border-radius:14px;overflow:hidden;box-shadow:0 30px 60px rgba(0,0,0,.16);transform-origin:0 0;transform:scale(0.8)}
+.browser .bar{height:52px;background:#f2f1ec;border-bottom:1.5px solid #d9d7cf;display:flex;align-items:center;padding:0 20px;gap:9px}
+.bar i{width:13px;height:13px;border-radius:50%;background:#d9d7cf;display:block}
+.bar .url{margin-left:24px;width:640px;height:32px;border-radius:8px;background:#fff;border:1px solid #d9d7cf;font-family:'Geist Mono',monospace;font-size:17px;color:#57564f;display:flex;align-items:center;padding:0 14px}
+.browser .view{position:relative;width:1440px;height:900px;overflow:hidden;background:#fafaf7}
+.cursor{position:absolute;left:0;top:0;width:30px;height:42px;z-index:20}
+.ring{position:absolute;left:0;top:0;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;border:5px solid #c6ff00;opacity:0;z-index:19}
+.tap{position:absolute;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(10,10,10,.2);border:2px solid #fff;opacity:0;z-index:20}
+.title{position:absolute;z-index:5;isolation:isolate;font-family:'Instrument Serif',serif;font-size:92px;line-height:1.04;letter-spacing:-.02em}
+.title .w{display:inline-block}
+.title .hi{background-image:linear-gradient(#c6ff00,#c6ff00);background-repeat:no-repeat;background-position:0 86%;background-size:calc(var(--hi,0) * 100%) 58%;padding:0 8px;margin:0 -8px}
+.col{position:absolute;left:0;top:0;height:1080px;z-index:4;background:#fafaf7}
+#merchant-phone,#settle-phone{z-index:6}
+.who{position:absolute;z-index:5;font-family:'Geist Mono',monospace;font-size:28px;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:#57564f}
+.sub{position:absolute;z-index:5;font-size:34px;color:#57564f;line-height:1.35}
+.tblock{position:absolute;z-index:5}
+.tblock .title{position:relative}
+.tblock .sub{position:relative;margin-top:26px}
+.chapter{position:absolute;inset:0;z-index:30;background:#fafaf7;display:flex;align-items:center;justify-content:center;text-align:center}
+.chapter .title{position:relative;font-size:140px;max-width:1500px}
+.chip{position:absolute;z-index:25;left:0;top:0;padding:14px 22px;background:#fff;border:1.5px solid #0a0a0a;border-radius:12px;font-family:'Geist Mono',monospace;font-size:36px;font-weight:500;box-shadow:0 14px 30px rgba(0,0,0,.14);white-space:nowrap}
+.chip b{background:#c6ff00;padding:0 8px;margin-left:10px;font-weight:500}
+.proof{position:absolute;inset:0;z-index:29;background:#fafaf7}
+.proof .title,.proof .sub,.proof .who{position:absolute}
+.mail{position:absolute;left:150px;top:450px;width:930px;background:#fff;border:1.5px solid #0a0a0a;border-radius:16px;padding:30px 34px;box-shadow:0 20px 44px rgba(0,0,0,.12)}
+.mail .from{font-family:'Geist Mono',monospace;font-size:28px;color:#57564f;border-bottom:1.5px solid #d9d7cf;padding-bottom:18px;margin-bottom:20px}
+.mail .body{font-size:40px;line-height:1.5}
+.mail mark{background:linear-gradient(#c6ff00,#c6ff00) no-repeat 0 50%/calc(var(--mk,0)*100%) 100%;color:inherit;padding:0 4px;margin:0 -4px}
+.fact{position:absolute;left:1150px;width:620px;display:flex;align-items:baseline;gap:18px;font-size:36px;border-bottom:1.5px solid #d9d7cf;padding-bottom:14px}
+.fact span{width:240px;color:#57564f}
+.fact b{font-family:'Geist Mono',monospace;font-weight:500;font-size:30px;flex:1}
+.fact i{font-style:normal;color:#1f7a3e;font-size:36px}
+.pok{position:absolute;left:1150px;top:880px;width:640px;font-size:36px;color:#1f7a3e;font-weight:500}
+  </style>
+  <div id="root" data-composition-id="dispute" data-width="1920" data-height="1080">
+    <div class="cam" id="dispute-cam">
+    <div class="brw" id="dispute-br" data-layout-allow-overflow style="opacity:0"><div class="browser"><div class="bar"><i></i><i></i><i></i><div class="url" data-layout-ignore>anyqr-preprod.vercel.app/merchant</div></div><div class="view">
+      <video id="dispute-v12" class="clip" src="assets/takes/s3-merchant.mp4" muted playsinline data-hf-media-start-basis="local" data-start="15.88" data-duration="4.8" data-media-start="257.794"></video>
+    </div></div></div>
+    <div class="brw" id="dispute-rb" data-layout-allow-overflow style="opacity:0"><div class="browser"><div class="bar"><i></i><i></i><i></i><div class="url" data-layout-ignore>anyqr-preprod.vercel.app/admin</div></div><div class="view">
+      <video id="dispute-v22" class="clip" src="assets/takes/s3-resolvers.mp4" muted playsinline data-hf-media-start-basis="local" data-start="35.38" data-duration="7.226" data-media-start="8.518"></video>
+      <video id="dispute-v23" class="clip" src="assets/takes/s3-resolvers.mp4" muted playsinline data-hf-media-start-basis="local" data-start="42.606" data-duration="3.5" data-media-start="24.553"></video>
+      <video id="dispute-v24" class="clip" src="assets/takes/s3-resolvers.mp4" muted playsinline data-hf-media-start-basis="local" data-start="46.106" data-duration="4.429" data-media-start="37.296"></video>
+      <video id="dispute-v25" class="clip" src="assets/takes/s3-resolvers.mp4" muted playsinline data-hf-media-start-basis="local" data-start="50.535" data-duration="4.7" data-media-start="44.877"></video>
+      <div id="dispute-cur26" class="cursor"><svg viewBox="0 0 30 42" width="30" height="42"><path d="M2 2 L2 33 L10 25.5 L15.5 38.5 L21 36 L15.6 23.4 L26 23.4 Z" fill="#0a0a0a" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg></div><div id="dispute-ring27" class="ring"></div>
+    </div></div></div>
+    <div class="phone" id="dispute-phone" data-layout-allow-overflow><div class="screen">
+      <video id="dispute-v3" class="clip" src="assets/takes/s3-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="3.2" data-duration="8.68" data-media-start="154.233" data-playback-rate="0.85"></video>
+      <div id="dispute-tap4" class="tap" style="left:195px;top:364.977px"></div>
+      <div id="dispute-tap6" class="tap" style="left:195px;top:364.977px"></div>
+      <video id="dispute-v8" class="clip" src="assets/takes/s3-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="11.88" data-duration="4" data-media-start="167.037"></video>
+      <video id="dispute-v37" class="clip" src="assets/takes/s3-buyer.mp4" muted playsinline data-hf-media-start-basis="local" data-start="55.935" data-duration="3.6" data-media-start="308.35"></video>
+    </div></div>
+    </div>
+    <div class="col" style="width:640px"></div>
+    <div id="dispute-c1" class="chapter clip" data-start="0" data-duration="3.6"><div class="title"><span class="w">What</span> <span class="w">if</span> <span class="w">the</span> <span class="w">shop</span> <span class="w">says</span> <span class="w">it</span> <span class="w hi">never</span> <span class="w">got</span> <span class="w">the</span> <span class="w">money?</span></div></div>
+    <div id="dispute-t9-b" class="tblock clip" data-start="3.6" data-duration="6.798" style="left:150px;top:380px;width:940px"><div id="dispute-t9" class="title"><span class="w">The</span> <span class="w">buyer</span> <span class="w">says</span> <span class="w">no</span></div><div id="dispute-t9-s" class="sub">Asked at the counter, the shop says the money never came.</div></div>
+    <div id="dispute-t10-b" class="tblock clip" data-start="10.498" data-duration="4.982" style="left:150px;top:380px;width:940px"><div id="dispute-t10" class="title"><span class="w">The</span> <span class="w">escrow</span> <span class="w hi">freezes</span></div><div id="dispute-t10-s" class="sub">Neither side can move it now. The resolvers decide who gets it.</div></div>
+    <div id="dispute-t14-b" class="tblock clip" data-start="15.88" data-duration="4.8" style="left:150px;top:290px;width:470px"><div id="dispute-t14" class="title" style="font-size:76px"><span class="w">The</span> <span class="w">merchant</span> <span class="w">shows</span> <span class="w hi">proof</span></div><div id="dispute-t14-s" class="sub">The bank’s own UPI alert for this payment.</div></div>
+    <div id="dispute-proof" class="proof clip" data-start="20.68" data-duration="10.5" data-layout-allow-overlap>
+      <div class="who" style="left:150px;top:96px">Illustration · sample alert</div>
+      <div id="dispute-pt" class="title" style="left:150px;top:150px;width:1500px;font-size:104px"><span class="w">Proved</span> <span class="w">from</span> <span class="w">the</span> <span class="w hi">bank’s</span> <span class="w">own</span> <span class="w">email</span></div>
+      <div id="dispute-ps" class="sub" style="left:150px;top:290px;width:1500px;font-size:38px">Reclaim reads four facts from the alert in Gmail. Nothing else in the inbox is shared.</div>
+      <div id="dispute-mail" class="mail"><div class="from">From&nbsp; alerts@hdfcbank.bank.in</div><div class="body">Dear Customer, Greetings from HDFC Bank! <mark id="dispute-mk0">Rs.15.00</mark> is debited from your account ending 1234 towards VPA <mark id="dispute-mk1">cornerstore@anyqr</mark> (Corner Store) on <mark id="dispute-mk2">03-12-26</mark>. UPI transaction reference no.: <mark id="dispute-mk3">633815204471</mark>.</div></div>
+      <div id="dispute-f0" class="fact" style="top:470px"><span>Amount</span><b>₹15.00</b><i>✓</i></div>
+      <div id="dispute-f1" class="fact" style="top:568px"><span>Shop</span><b>cornerstore@anyqr</b><i>✓</i></div>
+      <div id="dispute-f2" class="fact" style="top:666px"><span>Date</span><b>03-12-26</b><i>✓</i></div>
+      <div id="dispute-f3" class="fact" style="top:764px"><span>UPI reference</span><b>not used before</b><i>✓</i></div>
+      <div id="dispute-pok" class="pok">✓ Proof recorded. Your payment matches this order.</div>
+    </div>
+    <div id="dispute-c20" class="chapter clip" data-start="30.68" data-duration="5"><div class="title"><span class="w">No</span> <span class="w">bank</span> <span class="w">alert?</span> <span class="w">Prove</span> <span class="w">it</span> <span class="w">in</span> <span class="w">our</span> <span class="w hi">Telegram</span> <span class="w">support</span> <span class="w">chat</span></div></div>
+    <div id="dispute-tgsub" class="sub clip" data-hold data-start="31.68" data-duration="3.5" style="z-index:31;left:0;width:1920px;top:770px;text-align:center;font-size:40px">Show the resolvers you really paid, and they release the payment.</div>
+    <div id="dispute-t34-b" class="tblock clip" data-start="35.38" data-duration="10.626" style="left:150px;top:290px;width:470px"><div id="dispute-t34" class="title" style="font-size:76px"><span class="w">Two</span> <span class="w">of</span> <span class="w">three</span> <span class="w">resolvers</span> <span class="w">must</span> <span class="w hi">agree</span></div><div id="dispute-t34-s" class="sub">Resolver 1 proposes: pay the merchant.</div></div>
+    <div id="dispute-t35-b" class="tblock clip" data-start="46.106" data-duration="4.829" style="left:150px;top:290px;width:470px"><div id="dispute-t35" class="title" style="font-size:76px"><span class="w">Resolver</span> <span class="w">2</span> <span class="w hi">co-signs</span></div><div id="dispute-t35-s" class="sub">Only then can the escrow move.</div></div>
+    <div id="dispute-t36-b" class="tblock clip" data-start="51.035" data-duration="4.4" style="left:150px;top:290px;width:470px"><div id="dispute-t36" class="title" style="font-size:76px"><span class="w hi">Released</span> <span class="w">to</span> <span class="w">the</span> <span class="w">merchant</span></div><div id="dispute-t36-s" class="sub">Only to the buyer or the merchant, in full.</div></div>
+    <div id="dispute-t39-b" class="tblock clip" data-start="55.935" data-duration="3.6" style="left:150px;top:380px;width:940px"><div id="dispute-t39" class="title"><span class="w">Dispute</span> <span class="w hi">settled</span></div><div id="dispute-t39-s" class="sub">Every step is on chain, for anyone to check.</div></div>
+    <div id="dispute-w40" class="who clip" data-start="3.6" data-duration="11.88" style="left:150px;top:318px">Buyer</div>
+    <div id="dispute-w41" class="who clip" data-start="15.88" data-duration="4.8" style="left:150px;top:228px">Merchant</div>
+    <div id="dispute-w42" class="who clip" data-start="35.38" data-duration="10.626" style="left:150px;top:228px">Resolver 1</div>
+    <div id="dispute-w43" class="who clip" data-start="46.106" data-duration="4.829" style="left:150px;top:228px">Resolver 2</div>
+    <div id="dispute-w44" class="who clip" data-start="51.035" data-duration="4.4" style="left:150px;top:228px">Resolvers</div>
+    <div id="dispute-w45" class="who clip" data-start="55.935" data-duration="3.6" style="left:150px;top:318px">Buyer</div>
+    <audio id="dispute-fx2" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="3.121" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="dispute-fx5" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="7.407" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx7" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="10.017" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx11" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="12.393" data-duration="0.72" data-volume="0.6" data-track-index="7"></audio>
+    <audio id="dispute-fx13" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="15.601" data-duration="0.575" data-volume="0.45" data-track-index="7"></audio>
+    <audio id="dispute-fx19" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="20.601" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="dispute-fx15" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="22.993" data-duration="0.72" data-volume="0.45" data-track-index="7"></audio>
+    <audio id="dispute-fx16" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="23.943" data-duration="0.72" data-volume="0.45" data-track-index="7"></audio>
+    <audio id="dispute-fx17" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="24.893" data-duration="0.72" data-volume="0.45" data-track-index="7"></audio>
+    <audio id="dispute-fx18" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="25.843" data-duration="0.72" data-volume="0.45" data-track-index="7"></audio>
+    <audio id="dispute-fx21" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="35.201" data-duration="0.575" data-volume="0.5" data-track-index="7"></audio>
+    <audio id="dispute-fx28" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="39.041" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx29" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="40.104" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx30" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="42.016" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx32" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="43.019" data-duration="0.72" data-volume="0.6" data-track-index="7"></audio>
+    <audio id="dispute-fx31" class="clip" src="assets/sfx/click.mp3" data-hf-media-start-basis="local" data-start="49.345" data-duration="0.366" data-volume="1.6" data-track-index="7"></audio>
+    <audio id="dispute-fx33" class="clip" src="assets/sfx/pop.mp3" data-hf-media-start-basis="local" data-start="50.948" data-duration="0.72" data-volume="0.75" data-track-index="7"></audio>
+    <audio id="dispute-fx38" class="clip" src="assets/sfx/whoosh-short.mp3" data-hf-media-start-basis="local" data-start="55.606" data-duration="0.575" data-volume="0.45" data-track-index="7"></audio>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    gsap.utils.toArray("#dispute-c1 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},0.1+i*.08));
+    tl.fromTo("#dispute-c1 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},0.7);
+    tl.fromTo("#dispute-c1",{yPercent:0},{yPercent:-100,duration:.5,ease:"power3.inOut",immediateRender:false},3.1);
+    tl.fromTo("#dispute-tap4",{opacity:0,scale:.5},{opacity:1,scale:1,duration:.09,ease:"power2.out"},7.357);
+    tl.fromTo("#dispute-tap4",{opacity:1,scale:1},{opacity:0,scale:1.25,duration:.3,ease:"power2.out",immediateRender:false},7.567);
+    tl.fromTo("#dispute-tap6",{opacity:0,scale:.5},{opacity:1,scale:1,duration:.09,ease:"power2.out"},9.966);
+    tl.fromTo("#dispute-tap6",{opacity:1,scale:1},{opacity:0,scale:1.25,duration:.3,ease:"power2.out",immediateRender:false},10.176);
+    gsap.utils.toArray("#dispute-t9 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},3.65+i*.075));
+    tl.fromTo("#dispute-t9",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},10.198);
+    tl.fromTo("#dispute-t9-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},4.1);
+    tl.fromTo("#dispute-t9-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},10.198);
+    gsap.utils.toArray("#dispute-t10 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},10.548+i*.075));
+    tl.fromTo("#dispute-t10 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},10.948);
+    tl.fromTo("#dispute-t10",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},15.28);
+    tl.fromTo("#dispute-t10-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},10.998);
+    tl.fromTo("#dispute-t10-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},15.28);
+    tl.fromTo("#dispute-phone",{y:0},{y:1200,duration:.5,ease:"power3.in",immediateRender:false},15.28);
+    tl.fromTo("#dispute-br",{x:900,opacity:0},{x:0,opacity:1,duration:.8,ease:"expo.out",immediateRender:false},15.58);
+    tl.set("#dispute-cam",{scale:1,x:0,y:0},0);
+    tl.fromTo("#dispute-cam",{scale:1,x:0,y:0},{scale:1.75,x:-894.3,y:-893.831,duration:1,ease:"power2.inOut",immediateRender:false},16.58);
+    gsap.utils.toArray("#dispute-t14 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},15.93+i*.075));
+    tl.fromTo("#dispute-t14 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},16.33);
+    tl.fromTo("#dispute-t14",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},20.48);
+    tl.fromTo("#dispute-t14-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},16.38);
+    tl.fromTo("#dispute-t14-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},20.48);
+    tl.fromTo("#dispute-proof",{yPercent:100},{yPercent:0,duration:.5,ease:"power3.out",immediateRender:false},20.68);
+    gsap.utils.toArray("#dispute-pt .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},21.13+i*.075));
+    tl.fromTo("#dispute-pt .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},21.68);
+    tl.fromTo("#dispute-ps",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},21.58);
+    tl.fromTo("#dispute-mail",{opacity:0,y:20},{opacity:1,y:0,duration:.35,ease:"power3.out"},21.38);
+    tl.fromTo("#dispute-mk0",{"--mk":0},{"--mk":1,duration:.3,ease:"power2.out"},22.88);
+    tl.fromTo("#dispute-f0",{opacity:0,x:-24},{opacity:1,x:0,duration:.3,ease:"power3.out"},23.03);
+    tl.fromTo("#dispute-mk1",{"--mk":0},{"--mk":1,duration:.3,ease:"power2.out"},23.83);
+    tl.fromTo("#dispute-f1",{opacity:0,x:-24},{opacity:1,x:0,duration:.3,ease:"power3.out"},23.98);
+    tl.fromTo("#dispute-mk2",{"--mk":0},{"--mk":1,duration:.3,ease:"power2.out"},24.78);
+    tl.fromTo("#dispute-f2",{opacity:0,x:-24},{opacity:1,x:0,duration:.3,ease:"power3.out"},24.93);
+    tl.fromTo("#dispute-mk3",{"--mk":0},{"--mk":1,duration:.3,ease:"power2.out"},25.73);
+    tl.fromTo("#dispute-f3",{opacity:0,x:-24},{opacity:1,x:0,duration:.3,ease:"power3.out"},25.88);
+    tl.fromTo("#dispute-pok",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.25,ease:"power2.out"},26.98);
+    tl.fromTo("#dispute-proof",{yPercent:0},{yPercent:-100,duration:.5,ease:"power3.inOut",immediateRender:false},30.68);
+    gsap.utils.toArray("#dispute-c20 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},30.78+i*.08));
+    tl.fromTo("#dispute-c20 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},31.38);
+    tl.fromTo("#dispute-c20",{yPercent:0},{yPercent:-100,duration:.5,ease:"power3.inOut",immediateRender:false},35.18);
+    tl.fromTo("#dispute-tgsub",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},31.68);
+    tl.fromTo("#dispute-tgsub",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},35.03);
+    tl.fromTo("#dispute-br",{x:0,opacity:1},{x:0,opacity:0,duration:.1,immediateRender:false},21.28);
+    tl.fromTo("#dispute-cam",{scale:1.75,x:-894.3,y:-893.831},{scale:1,x:0,y:0,duration:0.05,ease:"power2.inOut",immediateRender:false},21.48);
+    tl.set("#dispute-ring27",{opacity:0,scale:.3},0);
+    tl.set("#dispute-cur26",{x:1300,y:820},0);
+    tl.fromTo("#dispute-cur26",{x:1300,y:820},{x:566.859,y:503.775,duration:0.633,ease:"power2.inOut"},38.328);
+    tl.to("#dispute-cur26",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},39.051);
+    tl.fromTo("#dispute-ring27",{x:566.859,y:503.775,opacity:.95,scale:.3},{x:566.859,y:503.775,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},39.081);
+    tl.fromTo("#dispute-cur26",{x:566.859,y:503.775},{x:432.5,y:546.9,duration:0.359,ease:"power2.inOut"},39.665);
+    tl.to("#dispute-cur26",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},40.114);
+    tl.fromTo("#dispute-ring27",{x:432.5,y:546.9,opacity:.95,scale:.3},{x:432.5,y:546.9,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},40.144);
+    tl.fromTo("#dispute-cur26",{x:432.5,y:546.9},{x:501.508,y:599.35,duration:0.336,ease:"power2.inOut"},41.6);
+    tl.to("#dispute-cur26",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},42.026);
+    tl.fromTo("#dispute-ring27",{x:501.508,y:599.35,opacity:.95,scale:.3},{x:501.508,y:599.35,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},42.056);
+    tl.fromTo("#dispute-cur26",{x:501.508,y:599.35},{x:504.648,y:513.1,duration:0.336,ease:"power2.inOut"},48.929);
+    tl.to("#dispute-cur26",{scale:.86,duration:.06,ease:"power2.out",yoyo:true,repeat:1,transformOrigin:"0 0"},49.355);
+    tl.fromTo("#dispute-ring27",{x:504.648,y:513.1,opacity:.95,scale:.3},{x:504.648,y:513.1,opacity:0,scale:1.15,duration:.34,ease:"power2.out"},49.385);
+    tl.fromTo("#dispute-rb",{x:900,opacity:0},{x:0,opacity:1,duration:.8,ease:"expo.out",immediateRender:false},35.28);
+    tl.fromTo("#dispute-cam",{scale:1,x:0,y:0},{scale:2.25,x:-1479.647,y:-693.025,duration:1,ease:"power2.inOut",immediateRender:false},36.28);
+    gsap.utils.toArray("#dispute-t34 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},35.43+i*.075));
+    tl.fromTo("#dispute-t34 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},35.83);
+    tl.fromTo("#dispute-t34",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},45.806);
+    tl.fromTo("#dispute-t34-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},35.88);
+    tl.fromTo("#dispute-t34-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},45.806);
+    gsap.utils.toArray("#dispute-t35 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},46.156+i*.075));
+    tl.fromTo("#dispute-t35 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},46.556);
+    tl.fromTo("#dispute-t35",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},50.735);
+    tl.fromTo("#dispute-t35-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},46.606);
+    tl.fromTo("#dispute-t35-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},50.735);
+    gsap.utils.toArray("#dispute-t36 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},51.085+i*.075));
+    tl.fromTo("#dispute-t36 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},51.485);
+    tl.fromTo("#dispute-t36",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},55.235);
+    tl.fromTo("#dispute-t36-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},51.535);
+    tl.fromTo("#dispute-t36-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},55.235);
+    tl.fromTo("#dispute-rb",{x:0,opacity:1},{x:-1900,opacity:1,duration:.55,ease:"power3.in",immediateRender:false},55.335);
+    tl.fromTo("#dispute-cam",{scale:2.25,x:-1479.647,y:-693.025},{scale:1,x:0,y:0,duration:0.55,ease:"power2.in",immediateRender:false},55.335);
+    tl.fromTo("#dispute-phone",{y:1200},{y:0,duration:.7,ease:"expo.out",immediateRender:false},55.635);
+    gsap.utils.toArray("#dispute-t39 .w").forEach((w,i)=>tl.fromTo(w,{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.14,ease:"power2.out"},55.985+i*.075));
+    tl.fromTo("#dispute-t39 .hi",{"--hi":0},{"--hi":1,duration:.35,ease:"power3.out"},56.385);
+    tl.fromTo("#dispute-t39",{opacity:1,filter:"blur(0px)"},{opacity:0,filter:"blur(8px)",duration:.18,ease:"power2.in",immediateRender:false},59.335);
+    tl.fromTo("#dispute-t39-s",{opacity:0,filter:"blur(6px)"},{opacity:1,filter:"blur(0px)",duration:.2,ease:"power2.out"},56.435);
+    tl.fromTo("#dispute-t39-s",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},59.335);
+    tl.fromTo("#dispute-w40",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},3.65);
+    tl.fromTo("#dispute-w40",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},15.28);
+    tl.fromTo("#dispute-w41",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},15.93);
+    tl.fromTo("#dispute-w41",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},20.48);
+    tl.fromTo("#dispute-w42",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},35.43);
+    tl.fromTo("#dispute-w42",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},45.806);
+    tl.fromTo("#dispute-w43",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},46.156);
+    tl.fromTo("#dispute-w43",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},50.735);
+    tl.fromTo("#dispute-w44",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},51.085);
+    tl.fromTo("#dispute-w44",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},55.235);
+    tl.fromTo("#dispute-w45",{opacity:0},{opacity:1,duration:.2,ease:"power1.out"},55.985);
+    tl.fromTo("#dispute-w45",{opacity:1},{opacity:0,duration:.15,ease:"power2.in",immediateRender:false},59.335);
+    window.__timelines["dispute"] = tl;
+  </script>
+</template>

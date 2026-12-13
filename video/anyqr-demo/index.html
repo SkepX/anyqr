@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #fafaf7; }
+      #root { position: absolute; inset: 0; background: #fafaf7; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="194.5" data-width="1920" data-height="1080">
+      <div id="hook" data-composition-id="hook" data-composition-src="compositions/hook.html"
+        data-start="0" data-duration="10" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="buyer" data-composition-id="buyer" data-composition-src="compositions/buyer.html"
+        data-start="10" data-duration="22.784" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="merchant" data-composition-id="merchant" data-composition-src="compositions/merchant.html"
+        data-start="32.784" data-duration="19.418" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="settle" data-composition-id="settle" data-composition-src="compositions/settle.html"
+        data-start="52.202" data-duration="20.557" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="identity" data-composition-id="identity" data-composition-src="compositions/identity.html"
+        data-start="72.759" data-duration="14.779" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="trust" data-composition-id="trust" data-composition-src="compositions/trust.html"
+        data-start="87.538" data-duration="19.3" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="reclaim" data-composition-id="reclaim" data-composition-src="compositions/reclaim.html"
+        data-start="106.838" data-duration="19.127" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="dispute" data-composition-id="dispute" data-composition-src="compositions/dispute.html"
+        data-start="125.965" data-duration="59.535" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html"
+        data-start="185.5" data-duration="9" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <audio id="bed" class="clip" src="assets/bgm/main.wav" data-start="0" data-duration="194.5" data-media-start="0" data-volume="0.55" data-fade-in="0.1" data-track-index="6"></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

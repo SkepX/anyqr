@@ -1,0 +1,21 @@
+// Accept the open order as the demo merchant, off camera, and print what the desk says.
+import { chromium } from "playwright-core";
+const b = await chromium.launch({ headless: true });
+const c = await b.newContext({ viewport: { width: 1440, height: 900 } });
+const p = await c.newPage();
+const logs = [];
+p.on("console", (m) => { if (/error|fail|refus|reject/i.test(m.text())) logs.push(m.text().slice(0, 400)); });
+p.on("response", async (r) => { if (r.url().includes("/api/") && r.status() >= 400) logs.push(`${r.status()} ${r.url()} ${(await r.text().catch(() => "")).slice(0, 400)}`); });
+await p.goto("https://anyqr-preprod.vercel.app/merchant");
+await p.waitForTimeout(4000);
+await p.getByRole("button", { name: /connect wallet/i }).first().click();
+await p.getByRole("button", { name: /^\s*demo merchant/i }).first().click();
+await p.waitForTimeout(6000);
+const acc = p.getByRole("button", { name: "Accept", exact: true }).first();
+await acc.waitFor({ timeout: 60_000 });
+await acc.click();
+await p.waitForTimeout(20_000);
+const text = (await p.locator("body").innerText()).split("\n").filter((l) => /could|fail|error|refus|reject|denied|limit|exceed|try|not /i.test(l));
+console.log("PAGE:", text.slice(0, 12).join("\n  "));
+console.log("LOGS:", logs.slice(0, 10).join("\n  "));
+await b.close();
