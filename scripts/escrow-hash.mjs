@@ -8,7 +8,7 @@
 // ESCROW_SCRIPT_HASH in the app and the scripts — from then on both refuse
 // to run against anything else.
 import { validatorToAddress, validatorToScriptHash } from "@lucid-evolution/lucid";
-import { settlementFromEnv, keyHashOfAddress, stablecoinsFromEnv } from "@qrpay/sdk";
+import { settlementFromEnv, keyHashOfAddress, stablecoinsFromEnv } from "anyqr";
 import { escrowValidatorFromEnv, network } from "./lib.mjs";
 
 const plutus = new URL("../escrow/plutus.json", import.meta.url).pathname;

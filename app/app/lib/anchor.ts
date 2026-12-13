@@ -2,7 +2,7 @@
 import {
   anchorThroughThread,
   type IdentityDraft,
-} from "@qrpay/sdk";
+} from "anyqr";
 import {
   buildClient,
   fetchConfig,

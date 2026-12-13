@@ -24,7 +24,7 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { reclaimIdentifier, reclaimSignData } from "@qrpay/sdk";
+import { reclaimIdentifier, reclaimSignData } from "anyqr";
 
 const APP = process.env.APP_URL ?? "http://localhost:3000";
 const PKH = "aa".repeat(28);

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findThread } from "@qrpay/sdk";
+import { findThread } from "anyqr";
 import { validatorToAddress, validatorToScriptHash } from "@lucid-evolution/lucid";
 import { identityScript, network, readOnly } from "../../../lib/server";
 import { claimKindsOfTx } from "../../../lib/chain";

@@ -1,5 +1,5 @@
 "use client";
-import { eciesKeysFromEntropy, publicKeyFromSecret } from "@qrpay/sdk";
+import { eciesKeysFromEntropy, publicKeyFromSecret } from "anyqr";
 
 /**
  * The merchant desk's local settings: its encryption key, its per-order

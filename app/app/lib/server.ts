@@ -20,8 +20,8 @@ import {
   parseNetwork,
   type Network,
   type QrpayClient,
-} from "@qrpay/sdk";
-import { escrowValidator, loadBlueprint } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { escrowValidator, loadBlueprint } from "anyqr/blueprint";
 import type { WireOrder } from "./wire";
 
 const blueprint = loadBlueprint(blueprintPath());

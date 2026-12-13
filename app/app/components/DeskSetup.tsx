@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { CORRIDORS, accountConfidence } from "@qrpay/sdk";
+import { CORRIDORS, accountConfidence } from "anyqr";
 import { admission, type Admission } from "../lib/admission";
 import { anchorMyIdentity } from "../lib/anchor";
 import { keriConfig, knownAid, walletAid } from "../lib/keri";

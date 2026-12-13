@@ -15,7 +15,7 @@ import {
   type FlowStep,
   type PublishedQuote,
   type PublishedReputation,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { blockfrostBase, identityScript, network } from "./server";
 import { koiosRead } from "./koios-fallback";
 

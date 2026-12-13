@@ -1,4 +1,4 @@
-import { CORRIDORS, MINOR_PER_MAJOR, accountConfidence, type Rail } from "@qrpay/sdk";
+import { CORRIDORS, MINOR_PER_MAJOR, accountConfidence, type Rail } from "anyqr";
 
 /**
  * The corridor list the UI shows.

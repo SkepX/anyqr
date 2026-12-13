@@ -340,13 +340,13 @@ Routes:
 
 ## The SDK
 
-`@qrpay/sdk` is a TypeScript SDK built on Lucid Evolution. Every write
+`anyqr` is a TypeScript SDK built on Lucid Evolution. Every write
 action has a matched `prepare` returning an unsigned tx builder and
 `execute` that signs and submits. All returns are neverthrow `Result`
 types. Zod validation at every boundary.
 
 ```ts
-import { placeOrder, createClient } from "@qrpay/sdk";
+import { placeOrder, createClient } from "anyqr";
 
 const client = createClient({ lucid, validator, usdc, adminPkh });
 const r = await placeOrder(client).execute({

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { koiosUrl } from "@qrpay/sdk";
+import { koiosUrl } from "anyqr";
 import { network } from "../../../lib/server";
 import { allow, clientIp } from "../../../lib/rate-limit";
 

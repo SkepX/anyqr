@@ -8,6 +8,6 @@
   },
   "dependencies": {
     "@lucid-evolution/lucid": "^0.4.29",
-    "@qrpay/sdk": "^0.1.0"
+    "anyqr": "^0.1.0"
   }
 }

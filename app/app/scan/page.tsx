@@ -2,7 +2,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { handOff } from "../lib/pay-handoff";
-import { CORRIDORS, parseQr } from "@qrpay/sdk";
+import { CORRIDORS, parseQr } from "anyqr";
 
 function ScanInner() {
   const router = useRouter();

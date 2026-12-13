@@ -1,5 +1,5 @@
 {
-  "name": "@qrpay/sdk",
+  "name": "anyqr",
   "version": "0.1.0",
   "description": "Pay any local QR code (UPI, Pix, QRIS, PromptPay and more) from Cardano stablecoins: place, take and settle anyqr escrow orders from a CIP-30 wallet.",
   "keywords": [
@@ -42,9 +42,6 @@
   "sideEffects": false,
   "engines": {
     "node": ">=20"
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",

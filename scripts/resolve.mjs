@@ -18,7 +18,7 @@
 // keys and sign in /admin; this refuses to run there.
 import { execFileSync } from "node:child_process";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
-import { createClient, resolveDispute } from "@qrpay/sdk";
+import { createClient, resolveDispute } from "anyqr";
 import { loadSeed, mkLucid, network, scanTx, describeSdkError } from "./lib.mjs";
 
 const args = process.argv.slice(2);

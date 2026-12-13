@@ -68,7 +68,7 @@ export async function startProof(
   bank: string,
   eciesSecretHex: string,
 ): Promise<{ sessionId: string; verificationUrl: string }> {
-  const { discloseForCiphertext } = await import("@qrpay/sdk");
+  const { discloseForCiphertext } = await import("anyqr");
   const disclosure = discloseForCiphertext(order.encryptedPaymentAddr, eciesSecretHex);
   const auth = await signRequest(api, address, "prove", order.orderId);
   return call("/api/disputes/prove", { orderId: order.orderId, bank, disclosure, auth });
@@ -91,7 +91,7 @@ export async function proposeRuling(
   const targetAddress = toMerchant ? order.merchantAddress : order.userAddress;
   if (!targetAddress)
     throw new Error(`Can't find the ${toMerchant ? "merchant" : "buyer"}'s payout address yet.`);
-  const { resolveDispute } = await import("@qrpay/sdk");
+  const { resolveDispute } = await import("anyqr");
   const client = await buildClient(api, 8);
   const prepared = await resolveDispute(client).prepare({
     orderId: order.orderId,

@@ -8,8 +8,8 @@ import { randomBytes } from "node:crypto";
 import {
   anchorThroughThread, identityValidator, findThread, createClient,
   agentFromEnv, checkAnchorConformance, parseIdentityMetadata,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { validatorToAddress, validatorToScriptHash, paymentCredentialOf } from "@lucid-evolution/lucid";
 import { bfApi, withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 

@@ -24,8 +24,8 @@ import {
   resolveDispute,
   settlementFromEnv,
   withWitnesses,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { paymentCredentialOf, walletFromSeed } from "@lucid-evolution/lucid";
 import { bfApi, loadSeed, withFreshWallet, scanTx, network, describeSdkError, waitGone, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
@@ -113,7 +113,7 @@ const ecies = generateEciesKeys();
 const aid = aidFromKey(ed25519.getPublicKey(ed25519.utils.randomSecretKey()));
 
 await step("1 user placeOrder", async () =>
-  (await import("@qrpay/sdk")).placeOrder(
+  (await import("anyqr")).placeOrder(
     createClient(cfg(await withFreshWallet("user"))),
   ).execute({
     orderId,

@@ -51,7 +51,7 @@ const nextConfig: NextConfig = {
     "@lucid-evolution/wallet",
     "@lucid-evolution/provider",
     "@anastasia-labs/cardano-multiplatform-lib-nodejs",
-    "@qrpay/sdk",
+    "anyqr",
     // Reclaim's result verifier pulls in a native regex engine (re2) and
     // zk circuits it reads from disk at runtime; neither can be bundled.
     "@reclaimprotocol/client",

@@ -45,7 +45,7 @@ import {
   resolveDispute,
   setPaymentAddr,
   timeoutRefund,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { describeSdkError, network, waitGone, withFreshWallet, withWallet } from "./lib.mjs";
 
 const args = process.argv.slice(2);

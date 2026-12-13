@@ -1,11 +1,11 @@
-# `@qrpay/sdk`
+# `anyqr`
 
 Everything needed to place, take and settle an anyqr order on Cardano, plus
 the QR, pricing, identity and measurement pieces around it. No server, no
 hosted API: it talks to a Cardano provider and signs with a CIP-30 wallet.
 
 ```sh
-npm install @qrpay/sdk @lucid-evolution/lucid
+npm install anyqr @lucid-evolution/lucid
 ```
 
 ## Integrating a wallet
@@ -19,7 +19,7 @@ integration in about a hundred lines.
 
 ```ts
 import { Lucid, Blockfrost } from "@lucid-evolution/lucid";
-import { anyqrClient } from "@qrpay/sdk";
+import { anyqrClient } from "anyqr";
 
 const lucid = await Lucid(new Blockfrost(url, projectId), "Mainnet");
 lucid.selectWallet.fromAPI(await window.cardano.lace.enable()); // any CIP-30 wallet

@@ -22,7 +22,7 @@ import {
   placeOrder,
   quote,
   setPaymentAddr,
-} from "@qrpay/sdk";
+} from "anyqr";
 
 /** The spread a merchant is offered on top of the rate, as anyqr's own pay page offers it. */
 const MERCHANT_SPREAD_BPS = 200;

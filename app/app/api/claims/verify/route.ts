@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { claimFromProof, reclaimAttestors, verifyReclaimProof } from "@qrpay/sdk";
+import { claimFromProof, reclaimAttestors, verifyReclaimProof } from "anyqr";
 import { providerById } from "../../../lib/providers";
 
 export const dynamic = "force-dynamic";

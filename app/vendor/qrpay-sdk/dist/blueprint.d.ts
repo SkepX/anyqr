@@ -1,4 +1,6 @@
 import type { Script, SpendingValidator } from "@lucid-evolution/lucid";
+import { type EscrowParams } from "./escrow.js";
+export type { EscrowParams, Settlement } from "./escrow.js";
 /**
  * Blueprint JSON emitted by `aiken build`. Only the fields we consume are
  * typed — enough for locating the escrow validator.
@@ -23,39 +25,8 @@ export declare function loadBlueprint(path: string): Blueprint;
  */
 export declare function pickValidator(blueprint: Blueprint, title: string): SpendingValidator & Script;
 /**
- * What every order at one deployment settles in, and who settles its
- * disputes. Mirrors the validator's `Settlement` parameter.
+ * The escrow validator from a blueprint, with its deploy-time parameters
+ * applied. See `applyEscrowParams`.
  */
-export interface Settlement {
-    /** The coins an order may lock; each order names one. */
-    stablecoins: readonly {
-        policyId: string;
-        assetName: string;
-    }[];
-    resolvers: {
-        keys: readonly string[];
-        threshold: number;
-    };
-}
-/**
- * The escrow validator, with its deploy-time parameters applied.
- *
- * The escrow is parameterised by where the protocol fee goes, the least it
- * may be, and the settlement — the stablecoins an order may lock and the
- * resolver set every order must name. The audited source and the deployed script are then
- * the same code. Nothing can spend or mint against it until the parameters
- * are supplied — `pickValidator` alone returns an UNAPPLIED script whose
- * hash is not the address anything lives at.
- *
- * The parameters are part of the script's identity: change the fee
- * address, the stablecoin or a resolver and you get a different address,
- * and orders already placed keep settling under the one they were placed
- * with. That is the intended behaviour, not a limitation — neither a fee
- * nor a court can be rewritten under an order that is already running.
- */
-export declare function escrowValidator(blueprint: Blueprint, params: {
-    feePkh: string;
-    minFeeBps: number;
-    settlement: Settlement;
-}): SpendingValidator & Script;
+export declare function escrowValidator(blueprint: Blueprint, params: EscrowParams): SpendingValidator & Script;
 //# sourceMappingURL=blueprint.d.ts.map

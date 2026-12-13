@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { type PublishedQuote } from "@qrpay/sdk";
+import { type PublishedQuote } from "anyqr";
 import { merchantProfile, onMerchantProfile } from "../lib/identity";
 
 /**

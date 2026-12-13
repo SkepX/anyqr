@@ -1,5 +1,5 @@
 "use client";
-import { parseNetwork } from "@qrpay/sdk";
+import { parseNetwork } from "anyqr";
 
 /**
  * A wallet built into the page, for demos and for testing.
@@ -109,7 +109,7 @@ export async function installDemoWallets(): Promise<void> {
 
   const { Lucid, blockfrostUrl, chainProvider } = await (async () => {
     const lucid = await import("@lucid-evolution/lucid");
-    const sdk = await import("@qrpay/sdk");
+    const sdk = await import("anyqr");
     return { ...lucid, blockfrostUrl: sdk.blockfrostUrl, chainProvider: sdk.chainProvider };
   })();
 

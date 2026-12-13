@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { MINOR_PER_MAJOR, parseQr } from "@qrpay/sdk";
+import { MINOR_PER_MAJOR, parseQr } from "anyqr";
 import Link from "next/link";
 import { WalletButton } from "../components/WalletButton";
 import { CoinSymbol, Stable, StableList, TestnetPill } from "../components/Symbols";
@@ -368,7 +368,7 @@ function MerchantInner() {
               "Could not derive an encryption key from this wallet. Accepting orders needs one.",
             );
           const merchantPublicKey = ecies.publicKeyHex;
-          const { acceptOrder } = await import("@qrpay/sdk");
+          const { acceptOrder } = await import("anyqr");
           if (order.pending) {
             // Registry-only row — the place tx hasn't been indexed yet.
             // Wait for it so findOrderById inside prepare() can see it.
@@ -424,7 +424,7 @@ function MerchantInner() {
           // The merchant has sent the fiat and the buyer is not confirming.
           // Freezing the escrow stops the buyer refunding themselves after
           // the complete deadline, and hands it to an admin.
-          const { raiseDispute } = await import("@qrpay/sdk");
+          const { raiseDispute } = await import("anyqr");
           console.log(`[merchant] act:dispute building tx`);
           const prepared = await raiseDispute(client).prepare({
             orderId: order.orderId,
@@ -433,7 +433,7 @@ function MerchantInner() {
           setAwaitingSignature(true);
           return await signAndSubmitPrepared(client, prepared.value, getApi, () => setAwaitingSignature(false));
         }
-        const { complete } = await import("@qrpay/sdk");
+        const { complete } = await import("anyqr");
         console.log(`[merchant] act:complete building tx`);
         const prepared = await complete(client).prepare({ orderId: order.orderId });
         if (prepared.isErr()) throw new Error(extractErr(prepared.error));
@@ -1254,7 +1254,7 @@ function PayCard({
       return;
     }
     setLocked(false);
-    void import("@qrpay/sdk")
+    void import("anyqr")
       .then(({ decryptAsMerchant }) =>
         decryptAsMerchant(o.encryptedPaymentAddr, keys.secretKeyHex),
       )

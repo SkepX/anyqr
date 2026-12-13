@@ -7,7 +7,7 @@ import {
   Lucid,
   generateSeedPhrase,
 } from "@lucid-evolution/lucid";
-import { blockfrostUrl, parseNetwork } from "@qrpay/sdk";
+import { blockfrostUrl, parseNetwork } from "anyqr";
 
 const net = parseNetwork(process.env.CARDANO_NETWORK);
 

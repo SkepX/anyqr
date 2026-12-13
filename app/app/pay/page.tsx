@@ -3,7 +3,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } 
 import { useRouter, useSearchParams } from "next/navigation";
 import { handedOff } from "../lib/pay-handoff";
 import { COUNTRIES, fiatMajor, fiatSymbol, fiatText, majorText } from "../lib/countries";
-import { formatUsdc, minorPerMajor, parseQr, quote as priceOrder } from "@qrpay/sdk";
+import { formatUsdc, minorPerMajor, parseQr, quote as priceOrder } from "anyqr";
 import {
   buildClient,
   isStaleUtxoError,
@@ -420,7 +420,7 @@ function PayInner() {
       const newOrderId = randomOrderId();
 
       const runOnce = async (api: Cip30Api): Promise<string> => {
-        const { placeOrder } = await import("@qrpay/sdk");
+        const { placeOrder } = await import("anyqr");
         const client = await buildClient(api);
         const prepared = await placeOrder(client).prepare({
           orderId: newOrderId,
@@ -763,7 +763,7 @@ function PayInner() {
     setError(null);
     try {
       const runOnce = async (api: Cip30Api): Promise<string> => {
-        const { setPaymentAddr, encryptForMerchant } = await import("@qrpay/sdk");
+        const { setPaymentAddr, encryptForMerchant } = await import("anyqr");
         const client = await buildClient(api, 8);
         const encrypted = encryptForMerchant(shopQr ?? pa, merchantPubkey);
         const prepared = await setPaymentAddr(client).prepare({
@@ -806,7 +806,7 @@ function PayInner() {
     setReclaimNote(null);
     try {
       const runOnce = async (api: Cip30Api): Promise<string> => {
-        const sdk = await import("@qrpay/sdk");
+        const sdk = await import("anyqr");
         const action =
           kind === "cancel"
             ? sdk.cancelUnaccepted
@@ -942,7 +942,7 @@ function PayInner() {
     try {
       const runOnce = async (api: Cip30Api): Promise<string> => {
         console.log("[confirm] building tx for order", orderId);
-        const { confirmAndRelease } = await import("@qrpay/sdk");
+        const { confirmAndRelease } = await import("anyqr");
         const client = await buildClient(api, 8);
         // The UI shows this button from registry signals, possibly before
         // the accept is in a block — the on-chain state must be Accepted
@@ -977,7 +977,7 @@ function PayInner() {
       // Refuse early if the wallet is on a different chain than this
       // deployment — otherwise it fails deep in tx building, unreadably.
       const { network } = await fetchConfig();
-      const { networkId } = await import("@qrpay/sdk");
+      const { networkId } = await import("anyqr");
       const want = networkId(network);
       const got = await api.getNetworkId();
       if (got !== want)

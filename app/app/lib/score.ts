@@ -1,4 +1,4 @@
-import { computeScore, type ReputationScore } from "@qrpay/sdk";
+import { computeScore, type ReputationScore } from "anyqr";
 import { reputationTxs } from "./chain";
 
 /**

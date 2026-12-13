@@ -1,6 +1,6 @@
 import "server-only";
 import { CML, validatorToAddress } from "@lucid-evolution/lucid";
-import { koiosUrl } from "@qrpay/sdk";
+import { koiosUrl } from "anyqr";
 import { identityScript, network } from "./server";
 
 /**

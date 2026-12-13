@@ -38,8 +38,8 @@ import {
   createClient,
   headStartFor,
   placeOrder,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 
 const APP = process.env.APP_URL ?? "http://localhost:3000";

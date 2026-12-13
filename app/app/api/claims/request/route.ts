@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ReclaimProofRequest } from "@reclaimprotocol/js-sdk";
-import { bindingContext } from "@qrpay/sdk";
+import { bindingContext } from "anyqr";
 import { providerById } from "../../../lib/providers";
 import { network } from "../../../lib/server";
 

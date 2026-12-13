@@ -29,8 +29,8 @@ import {
   stepOfMessage,
   MESSAGE_LABEL,
   TAG,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { paymentCredentialOf, credentialToAddress } from "@lucid-evolution/lucid";
 import { bfApi, withWallet, withFreshWallet, scanTx, network, describeSdkError, waitGone, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";

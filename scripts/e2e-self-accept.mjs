@@ -16,7 +16,7 @@ import {
   generateEciesKeys,
   placeOrder,
   settlementFromEnv,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
 import { withFreshWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv } from "./lib.mjs";

@@ -12,7 +12,7 @@
 // account number and a real transaction reference, and committing one
 // publishes both permanently.
 import { readFileSync } from "node:fs";
-import { bankById, parseAlert, templatesFor } from "@qrpay/sdk";
+import { bankById, parseAlert, templatesFor } from "anyqr";
 
 const file = process.argv[2];
 if (!file) {

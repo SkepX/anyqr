@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { signifyAgent } from "@qrpay/sdk";
+import { signifyAgent } from "anyqr";
 import { allow, clientIp } from "../../../lib/rate-limit";
 
 export const dynamic = "force-dynamic";

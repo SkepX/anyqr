@@ -1,5 +1,5 @@
 "use client";
-import { publishAuthBegin } from "@qrpay/sdk";
+import { publishAuthBegin } from "anyqr";
 import {
   awaitConfirmed,
   buildClient,

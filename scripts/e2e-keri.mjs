@@ -34,8 +34,8 @@ import {
   parseIdentityMetadata,
   parseQuoteMetadata,
   publishQuote,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
 import { withFreshWallet, scanTx, network, escrowValidatorFromEnv, escrowRefFromEnv, txMetadata } from "./lib.mjs";
 

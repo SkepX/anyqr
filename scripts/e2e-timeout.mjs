@@ -27,8 +27,8 @@ import {
   markPaid,
   placeOrder,
   refund,
-} from "@qrpay/sdk";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+} from "anyqr";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
 import { bfApi, withFreshWallet, scanTx, network, describeSdkError, waitGone, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";

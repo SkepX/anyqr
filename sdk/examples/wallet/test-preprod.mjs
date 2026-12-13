@@ -19,7 +19,7 @@ import {
   explorerTxUrl,
   generateEciesKeys,
   koiosUrl,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { cip30TestWallet } from "./cip30-test-wallet.mjs";
 import { payQr } from "./pay-a-qr.mjs";
 

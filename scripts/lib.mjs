@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Koios, Lucid } from "@lucid-evolution/lucid";
-import { blockfrostUrl, chainProvider, explorerTxUrl, koiosUrl, parseNetwork } from "@qrpay/sdk";
+import { blockfrostUrl, chainProvider, explorerTxUrl, koiosUrl, parseNetwork } from "anyqr";
 
 /** The chain these scripts act on. Never defaulted — see parseNetwork. */
 export const network = () => parseNetwork(process.env.CARDANO_NETWORK);
@@ -203,8 +203,8 @@ export async function waitGone(client, orderId, timeoutMs = 180_000) {
  * stays open.
  */
 export async function escrowValidatorFromEnv(blueprintPath, { checkHash = true } = {}) {
-  const { loadBlueprint, escrowValidator } = await import("@qrpay/sdk/blueprint");
-  const { keyHashOfAddress, settlementFromEnv, assertEscrowHash } = await import("@qrpay/sdk");
+  const { loadBlueprint, escrowValidator } = await import("anyqr/blueprint");
+  const { keyHashOfAddress, settlementFromEnv, assertEscrowHash } = await import("anyqr");
   const { validatorToScriptHash } = await import("@lucid-evolution/lucid");
   const addr = process.env.ADMIN_ADDRESS;
   if (!addr) throw new Error("ADMIN_ADDRESS not set — it is the fee address parameter");

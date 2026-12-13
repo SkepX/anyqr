@@ -33,7 +33,7 @@ import {
   checkAttestationConformance,
   checkAuthority,
   parseAuthorityMetadata,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { bfApi, network } from "./lib.mjs";
 
 const TX = process.argv[2]?.trim();

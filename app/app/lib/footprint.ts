@@ -1,6 +1,6 @@
 import "server-only";
 import { validatorToScriptHash } from "@lucid-evolution/lucid";
-import { ANYQR_LABEL, CIP170_LABEL, MESSAGE_LABEL, TAG } from "@qrpay/sdk";
+import { ANYQR_LABEL, CIP170_LABEL, MESSAGE_LABEL, TAG } from "anyqr";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { network, serverConfig, validator } from "./server";

@@ -196,11 +196,11 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
       `Your wallet is on ${walletNet === 1 ? "mainnet" : "a testnet"}, but anyqr runs on ${cfg.network}. Switch networks in your wallet and reconnect.`,
     );
   const { Lucid } = await import("@lucid-evolution/lucid");
-  const { createClient } = await import("@qrpay/sdk");
+  const { createClient } = await import("anyqr");
   // Through the server's proxy the page needs no key of its own.
   const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
   if (!key && !customChainUrl()) throw new Error("NEXT_PUBLIC_BLOCKFROST_PROJECT_ID unset");
-  const { blockfrostUrl, chainProvider } = await import("@qrpay/sdk");
+  const { blockfrostUrl, chainProvider } = await import("anyqr");
   const lucid = await Lucid(
     // Demeter through the proxy, Koios whenever it fails.
     chainProvider(

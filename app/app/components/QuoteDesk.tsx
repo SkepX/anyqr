@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import type { RateQuote } from "@qrpay/sdk";
+import type { RateQuote } from "anyqr";
 import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { keriConfig } from "../lib/keri";
 import { maxOrderUsdc, merchantProfile, onMerchantProfile } from "../lib/identity";

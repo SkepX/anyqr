@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { routeOrders } from "@qrpay/sdk";
+import { routeOrders } from "anyqr";
 import { registry } from "../../../lib/registry";
 import { readOrderBook } from "../../../lib/orderbook";
 import { scoreFor } from "../../../lib/score";

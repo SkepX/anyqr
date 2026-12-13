@@ -18,7 +18,7 @@ export type { AnyqrClientOptions, Deployment } from "./deployments.js";
 export { ESCROW_CODE } from "./escrow-code.js";
 export { merchantAddressOf } from "./merchant-address.js";
 // NOTE: blueprint.js is NOT re-exported here because it imports node:fs.
-// Server code imports it directly from "@qrpay/sdk/blueprint" (see below).
+// Server code imports it directly from "anyqr/blueprint" (see below).
 
 // Actions — each returns { prepare, execute }
 export { placeOrder } from "./actions/placeOrder.js";

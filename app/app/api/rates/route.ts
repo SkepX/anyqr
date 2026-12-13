@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CORRIDORS } from "@qrpay/sdk";
+import { CORRIDORS } from "anyqr";
 import {
   P2P_URL,
   afterRead,

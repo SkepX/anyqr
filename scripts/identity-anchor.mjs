@@ -29,9 +29,9 @@ import {
   MtrDex,
   CIP170_LABEL,
   ANYQR_LABEL,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { blake3 } from "@noble/hashes/blake3.js";
-import { loadBlueprint, pickValidator } from "@qrpay/sdk/blueprint";
+import { loadBlueprint, pickValidator } from "anyqr/blueprint";
 import { paymentCredentialOf } from "@lucid-evolution/lucid";
 import { withWallet, scanTx, network, describeSdkError, escrowValidatorFromEnv, escrowRefFromEnv } from "./lib.mjs";
 

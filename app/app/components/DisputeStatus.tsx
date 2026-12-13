@@ -72,7 +72,7 @@ export function DisputeStatus({
     setError(null);
     try {
       const runOnce = async (api: Cip30Api) => {
-        const { timeoutRefund } = await import("@qrpay/sdk");
+        const { timeoutRefund } = await import("anyqr");
         const client = await buildClient(api, 8);
         const prepared = await timeoutRefund(client).prepare({ orderId: o.orderId, targetAddress: address });
         if (prepared.isErr()) {

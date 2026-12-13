@@ -4,10 +4,10 @@ import {
   reconstructOrder,
   type OrderOutcome,
   type OrderTxs,
-} from "@qrpay/sdk";
+} from "anyqr";
 import type { WireOrder } from "./wire";
 import { Data } from "@lucid-evolution/lucid";
-import { OrderDatum } from "@qrpay/sdk";
+import { OrderDatum } from "anyqr";
 import { datumLeftAt, pkhOf, taggedTxs, type TaggedTx } from "./chain";
 import { readOnly, serverConfig, toWireOrder } from "./server";
 
@@ -45,7 +45,7 @@ import { readOnly, serverConfig, toWireOrder } from "./server";
  * Neither is a source of truth, which is the distinction that matters.
  */
 
-export type { OrderTxs, OrderOutcome } from "@qrpay/sdk";
+export type { OrderTxs, OrderOutcome } from "anyqr";
 
 export interface ChainOrder extends WireOrder {
   /** Transaction hash per step, from the tagged history. */

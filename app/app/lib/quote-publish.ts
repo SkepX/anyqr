@@ -1,5 +1,5 @@
 "use client";
-import { quoteThroughThread } from "@qrpay/sdk";
+import { quoteThroughThread } from "anyqr";
 import {
   buildClient,
   fetchConfig,

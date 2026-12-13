@@ -7,7 +7,7 @@ import {
   type FloorSchedule,
   type FlowStep,
   type Integration,
-} from "@qrpay/sdk";
+} from "anyqr";
 import {
   bf,
   epochOf,

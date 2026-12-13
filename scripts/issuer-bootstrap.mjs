@@ -31,7 +31,7 @@
 //   KERIA_URL=… KERIA_BOOT_URL=… KERI_WITNESSES=… KERI_WITNESS_OOBIS=… \
 //   ANYQR_SCHEMA_OOBI=… \
 //   node scripts/issuer-bootstrap.mjs
-import { signifyAgent } from "@qrpay/sdk";
+import { signifyAgent } from "anyqr";
 
 const BRAN = process.env.ANYQR_ISSUER_BRAN?.trim();
 const URL_ = process.env.KERIA_URL?.trim();

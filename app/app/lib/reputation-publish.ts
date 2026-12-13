@@ -1,5 +1,5 @@
 "use client";
-import { reputationThroughThread } from "@qrpay/sdk";
+import { reputationThroughThread } from "anyqr";
 import {
   buildClient,
   fetchConfig,

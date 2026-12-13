@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { liveQuotes } from "@qrpay/sdk";
+import { liveQuotes } from "anyqr";
 import { quoteTxs } from "../../lib/chain";
 
 export const dynamic = "force-dynamic";

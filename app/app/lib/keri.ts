@@ -1,5 +1,5 @@
 "use client";
-import { signifyAgent, type IdentityAgent } from "@qrpay/sdk";
+import { signifyAgent, type IdentityAgent } from "anyqr";
 import type { Cip30Api } from "./wallet";
 
 /**

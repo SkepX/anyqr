@@ -18,7 +18,7 @@ import {
   withWitnesses,
   witnessSigners,
   type ParsedAlert,
-} from "@qrpay/sdk";
+} from "anyqr";
 import { readOrderBook, type ChainOrder } from "./orderbook";
 import { registry } from "./registry";
 import { readOnly } from "./server";
