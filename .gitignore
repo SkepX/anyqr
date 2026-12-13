@@ -26,3 +26,5 @@ __pycache__/
 
 # Local dispute records (dev mode, unsealed)
 .disputes/
+
+.DS_Store

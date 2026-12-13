@@ -131,7 +131,24 @@ a different escrow. On mainnet they refuse to run without the pin at all.
 5. Set `BLOB_READ_WRITE_TOKEN`. Orders, disputes and the /stats scan cache
    live in Blob; without it the app writes local files, which a serverless
    deployment loses.
-6. **Add a Vercel Firewall rate-limit rule** for `/api/*`. Preprod runs 300
+6. **Identity.** Point the app at the identity stack (`deploy/keria`):
+   `KERIA_URL`, `KERIA_BOOT_URL`, `KERI_WITNESSES`, `KERI_WITNESS_OOBIS` and
+   their `NEXT_PUBLIC_` twins, and `KERI_TOAD`. Then anyqr's issuer, which
+   signs the credential every identity's AUTH_BEGIN publishes:
+   - `ANYQR_SCHEMA_SAID` and `ANYQR_SCHEMA_OOBI`: the `AnyqrIdentity` schema,
+     `EF9DgPg1uIXFg2IxzGAueJ6vrhmxr3cdJcmN7sLrPS7y`, served by the stack's
+     schema server.
+   - `ANYQR_ISSUER_BRAN`: the issuer's passcode, a secret. Run
+     `pnpm issuer:bootstrap` with it once; it creates the issuer and its
+     credential registry, and prints the next value.
+   - `ANYQR_ISSUER_AID`: what the bootstrap printed
+     (`EFc0ZP4iul_JQT2P2hxIvmlf-8msPrpbrUiZgkD741p4`). The footprint declares
+     it, so verifiers can check who issued a credential.
+
+   Without the issuer the app still works, and every attestation fails the
+   first CIP-0170 verification step: `/api/identity/credential` answers 503
+   and the app carries on without an AUTH_BEGIN.
+7. **Add a Vercel Firewall rate-limit rule** for `/api/*`. Preprod runs 300
    requests a minute per IP: one merchant desk polls 40–60, and mobile
    carriers put many people behind one address. The routes limit themselves
    too, but each server instance counts on its own.
@@ -203,8 +220,16 @@ Today it goes to the admin wallet.
   by the scripts only), so app transactions carry the script inline.
 - **Metadata label 1170 (KERI anchors) is not registered** in the CIP-10
   registry.
-- **Two routes are unauthenticated by design:** `/api/identity/credential`
-  (a credential about someone else's AID grants nothing) and
-  `/api/orders/claim` (a courtesy; the chain decides who accepts). Both are
+- **Three routes are unauthenticated by design:** `/api/identity/credential`
+  (a credential about someone else's AID grants nothing),
+  `/api/identity/authority` (it only reads the chain) and
+  `/api/orders/claim` (a courtesy; the chain decides who accepts). All are
   rate limited per instance; the firewall rule in step 4 bounds them across
   instances.
+- **Merchant admission is not enforced.** A desk without a verified proof
+  can see and accept orders on Mainnet, as on Preprod, and its settings
+  card says so. See `docs/MERCHANT-ADMISSION.md`.
+- **All three resolver keys are held by the team.** Step 1 asks for at
+  least one outside it.
+- **No corridor waits for three live merchants.** Every corridor takes
+  orders as soon as any desk quotes it.

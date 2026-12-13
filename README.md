@@ -43,10 +43,20 @@ book and p2p.foundation's global merchant network, $31.4M settled across
 
 Everything below is live on Cardano Preprod.
 
-**The escrow contract.** Every order that has ever existed, in one place:
-<a href="https://preprod.cardanoscan.io/address/addr_test1wrultc2jal2y5ql8m5ant6u4xkn79zgpr8d590tav7fyjcqng2vfq" target="_blank" rel="noopener"><code>addr_test1wrultc…qng2vfq</code></a>
+**The escrow contract.** The current validator, after the merged release and
+the fee split:
+<a href="https://preprod.cardanoscan.io/address/addr_test1wz3jgznncfh285qwsgxmzmxckrrqhayuyyhdlwp43d7qqjgs52rm5" target="_blank" rel="noopener"><code>addr_test1wz3jgzn…gs52rm5</code></a>
+(script hash <code>a3240a73…</code>). The previous four-transaction version,
+which the trade below ran on, is at
+<a href="https://preprod.cardanoscan.io/address/addr_test1wrultc2jal2y5ql8m5ant6u4xkn79zgpr8d590tav7fyjcqng2vfq" target="_blank" rel="noopener"><code>addr_test1wrultc…qng2vfq</code></a>.
 
-**One order, end to end.** The four transactions of a single trade, in order:
+The live figures, and the declared footprint they are counted against, are at
+`/stats` — served from the chain, not from a spreadsheet.
+
+**One order, end to end.** A full trade under the *previous* four-transaction
+validator. The flow is now three transactions — `ConfirmAndRelease` merged
+the last two — so these are kept as history rather than as a demo of the
+current contract:
 
 | Step | Transaction |
 | --- | --- |
@@ -58,8 +68,13 @@ Everything below is live on Cardano Preprod.
 That last one is worth opening. It was submitted by a wallet generated
 seconds earlier that had never touched the order, because `Complete`
 authorises nobody: the escrow can only pay the merchant, so whoever pushes
-the transaction is irrelevant. No signature from the merchant, and no key
-of ours anywhere in it.
+the transaction is irrelevant.
+
+That property is kept, but it is no longer how the happy path settles. A
+release only a third party could push is a release something has to hold a
+key for, and that something was our server. Now the user's own confirmation
+pays the merchant, and `Complete` remains only as the merchant's fallback —
+which they submit themselves.
 
 **CIP-0170 identity.** A DID anchored by each party from their own wallet:
 
@@ -76,27 +91,75 @@ reproduces both and asserts the round trip.
 
 ```
 qrpay/
-  escrow/          Aiken v1.1.23 escrow validator (Plutus V3) + property tests
+  escrow/          Aiken v1.1.23 escrow validator (Plutus V3) + 53 tests
   sdk/             TypeScript SDK on Lucid Evolution, prepare + execute split
-  app/             Next.js 16 web app (buyer wallet, merchant desk, scanner)
+                   escrow actions, QR parsing for 10 rails, pricing, CESR
+                   identity, ECIES, the CIP-20 tag and adoption arithmetic
+  app/             Next.js 16 web app (buyer wallet, merchant desk, scanner,
+                   arbitration, public adoption dashboard)
   scripts/         one shot scripts for wallet gen, minting, e2e lifecycle test
+  docs/SECURITY.md key custody, what the validator constrains, open gaps
 ```
+
+One command runs everything: `pnpm test` is the validator tests, the SDK
+suite, and the app typechecked against a freshly built SDK.
+
+The live suites spend real Preprod funds and need `.wallets/*.seed`, so
+they are deliberately not part of `pnpm test`:
+
+```
+pnpm e2e              # happy path: place -> accept -> set address -> confirm and release
+pnpm e2e:dispute      # dispute, the freeze, arbitration
+pnpm e2e:timeout      # the merchant's claim after the dispute window (~17 min)
+pnpm e2e:identity     # CIP-0170 anchors written and read back
+pnpm e2e:attestations # rate quotes competing, reputation scored from chain
+pnpm e2e:all          # all of the above, in order
+```
+
+Three need more than a wallet:
+
+```
+pnpm keria:up         # a local KERIA agent and a witness
+pnpm e2e:keri         # an attestation whose seal a third party can verify
+
+pnpm acdc:schema      # once: writes the ACDC schema, prints its SAID
+pnpm schema:up        # serves it so KERIA can resolve it
+pnpm e2e:authority    # all four CIP-0170 verification steps, and revocation
+
+pnpm -C app dev       # e2e:routing asserts a rule that lives in the app
+pnpm e2e:routing      # the board routes by reputation
+```
+
+`pnpm sdk:sync` rebuilds the SDK and refreshes the copy the app vendors.
+**Restart `next dev` afterwards** — a running dev server keeps the old
+module in memory, and a stale vendored module fails in ways that look like
+a bug in whatever you changed last.
 
 ## The escrow
 
 Each order is its own UTXO at a single Aiken validator address. Datum encodes
-the order state, redeemer selects the action. Lifecycle:
+the order state, redeemer selects the action. The happy path is three
+transactions:
 
 ```
-Placed  ->  Accepted  ->  Paid  ->  (auto)  complete  ->  tUSDM to merchant
+place (user)  ->  accept (merchant)  ->  confirm and release (user)
 ```
 
-Any party can `raiseDispute` while the order is Accepted or Paid, which freezes
-the escrow until an admin resolves it. Users can `cancelUnaccepted` or `refund`
-if the flow stalls.
+`ConfirmAndRelease` pays the merchant inside the user's own confirmation.
+There is no separate claim step, no dispute window on the happy path, and no
+relayer: the user signs and pays for every transaction that is theirs.
 
-Every state transition is covered by property tests including deadlines,
-signatures and the value preserving invariant on continuing outputs.
+The rest of the redeemers are the ways out. `markPaid` + `complete` is the
+merchant's fallback for a user who goes quiet — the merchant claims once a
+dispute window closes, and pushes it from their own wallet. Either party can
+`raiseDispute` while the order is Accepted or Paid, which freezes the escrow
+until an admin resolves it. Users can `cancelUnaccepted` or `refund` if the
+flow stalls.
+
+53 tests cover every redeemer, both directions of every deadline, the
+value-preserving invariant on continuing outputs, and the fee split — plus
+the cases that matter most: a release that shorts the merchant, a release
+that skips the fee, and a dispute window too short for a user to use.
 
 ## The trust model
 
@@ -119,6 +182,21 @@ metadata label 170, carrying authority, beside an anyqr record at label 1170,
 carrying meaning. The split lets an indexer verify the first without
 understanding the second. The transaction is signed and paid by the
 identity's own wallet, so nobody anchors on anyone else's behalf.
+
+The identifier and digest are real CESR qb64 — a KERI AID at `i`, and a
+Blake3-256 digest under derivation code `E` at `d`, cross-checked against
+signify-ts's own reference implementation. Earlier versions wrote `"X" + hex`
+for both, a deliberate non-code so a verifier would reject them; those
+anchors are not CIP-0170 attestations and the SDK now refuses to write one.
+
+**What is still missing, plainly.** An ATTEST carries no signature. Its
+authority is a *seal*: the controller anchors the digest in their key event
+log, and a verifier fetches that log and looks for it — and an `AUTH_BEGIN`
+publishing the credential chain is a prerequisite. A key event log needs an
+agent, so anchors today are well-formed and unverifiable.
+`checkAnchorConformance` reports what can be judged offline and
+`unverifiableOffline()` names the three steps that cannot, rather than
+passing them over.
 
 A merchant's record holds the corridors they can settle, the ECIES pubkey
 buyers encrypt the shop QR to, and the hashes of any Reclaim zkTLS claims
@@ -184,28 +262,43 @@ pnpm install
 Set the following in a `.env` at the repo root:
 
 ```
+CARDANO_NETWORK=Preprod            # Mainnet | Preprod | Preview, never defaulted
 BLOCKFROST_PROJECT_ID=preprod...
 NEXT_PUBLIC_BLOCKFROST_PROJECT_ID=preprod...
-TUSDC_POLICY_ID=<your test stablecoin policy>
+TUSDC_POLICY_ID=<settlement stablecoin policy>
 TUSDC_ASSET_NAME=<hex asset name>
 NEXT_PUBLIC_TUSDC_POLICY_ID=<same as above>
 NEXT_PUBLIC_TUSDC_ASSET_NAME=<same as above>
 ADMIN_ADDRESS=addr_test1...        # public address only, never the seed
-RELAYER_SEED=<24 words>            # small ada float, holds no authority
+ANYQR_TEAM_WALLETS=addr_test1...   # optional, comma separated; excluded from adoption counts
 ```
 
-Two wallets, deliberately split.
+**No seed belongs in this file.** The app loads no signing key: every
+transaction is built in the browser and signed by the party whose
+transaction it is. If `ADMIN_SEED` or `RELAYER_SEED` is set in an existing
+environment, remove it — nothing reads them any more.
+
+Then:
+
+```
+pnpm test        # 53 validator tests, 379 SDK tests, app typecheck + build
+pnpm dev         # from app/
+```
+
+One key, and the app does not hold it.
 
 The **admin** is the only key the validator ever checks, and only on
 `Resolve`, where it can pay the buyer or the merchant and nowhere else. Its
 seed never reaches the server. Only `ADMIN_ADDRESS` is configured, and the
 app derives the public key hash from it.
 
-The **relayer** pushes `Complete` through once a dispute window closes. That
-branch checks no signature at all, so the relayer has no authority over an
-escrow: it cannot redirect funds, resolve a dispute, or spend an order early.
-It pays fees and collateral. Fund it with a few ada and nothing more; if it
-leaks, the loss is its float.
+There is **no relayer**. An earlier design had one push `Complete` through
+once a dispute window closed, which meant a server key was in the
+settlement path — and under Catalyst §4.6 a release our systems perform
+does not count as adoption. `ConfirmAndRelease` merged the release into the
+buyer's own confirmation instead, so the party being paid out is the party
+who signs, and the key is simply gone. If you are reading this against an
+older deployment, `RELAYER_SEED` is not read by anything.
 
 Then
 
