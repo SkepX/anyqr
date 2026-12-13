@@ -71,7 +71,41 @@ export class FallbackProvider implements Provider {
       done = true;
     }
   }
-  submitTx(...a: Args<"submitTx">) { return this.call("submitTx", ...a); }
+  /**
+   * A transaction hash, or a refusal: never a refusal read as success.
+   *
+   * Lucid's Blockfrost client throws only on a reply in Blockfrost's own
+   * error shape. Demeter answers a transaction the node refuses with HTTP
+   * 400 and the node's error as JSON, which is not that shape, and
+   * submitTx returned the error object as the "hash": an unsigned
+   * transaction was reported submitted (Preprod, 6 Dec 2026), and a
+   * two-of-three ruling with one resolver's signature looked as if it had
+   * landed. Anything but a hash is refused, and Koios is asked in turn.
+   */
+  async submitTx(...a: Args<"submitTx">): Promise<string> {
+    const hash = (reply: unknown): string => {
+      if (typeof reply === "string" && /^[0-9a-f]{64}$/i.test(reply)) return reply;
+      const said = typeof reply === "string" ? reply : JSON.stringify(reply);
+      throw new Error(`transaction refused: ${String(said).slice(0, 2_000)}`);
+    };
+    let first: unknown;
+    try {
+      return hash(await this.primary.submitTx(...a));
+    } catch (error) {
+      first = error;
+      this.onFallback?.("submitTx", error);
+    }
+    try {
+      return hash(await this.fallback.submitTx(...a));
+    } catch (second) {
+      // Both, because the primary's refusal is usually the one that says
+      // why: with Koios's submit node down (Preprod, 6 Dec 2026) every
+      // failure read "TxCmdTxSubmitConnectionError", hiding the node's
+      // actual reason from the person and from the retry rules matching it.
+      const said = (e: unknown) => String((e as { message?: string })?.message ?? e);
+      throw new Error(`submit failed. primary: ${said(first)} | fallback: ${said(second)}`);
+    }
+  }
   evaluateTx(...a: Args<"evaluateTx">) { return this.call("evaluateTx", ...a); }
 }
 
