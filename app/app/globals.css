@@ -305,3 +305,19 @@ input[type="number"] {
   border-radius: 8px;
   padding: 10px 14px;
 }
+
+/* Marker highlight: the film's lime underlay, for one word per headline */
+.mark {
+  /* A band rather than the whole line box, so it never covers the line
+     above when headlines are set tight. */
+  background: linear-gradient(transparent 22%, var(--accent) 22%, var(--accent) 90%, transparent 90%);
+  color: var(--accent-ink);
+  padding: 0 0.06em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* In-page links on the landing page glide, unless motion is reduced */
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
