@@ -2,7 +2,14 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { OrderDatum } from "../types.js";
 import { beginSpend, escrowValue, inlineDatum, walletPkh } from "./_common.js";
-import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import {
+  COLLATERAL_LOVELACE,
+  executeTx,
+  fromTx,
+  parseParams,
+  VALIDITY_AHEAD_MS,
+  VALIDITY_SLACK_MS,
+} from "./_prepare.js";
 
 /**
  * The merchant's fallback: they sent the cash and the user has gone quiet.
@@ -11,18 +18,19 @@ import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS 
  * merchant inside their confirmation. So the dispute window this opens is
  * the only thing protecting a user from a merchant who claims to have paid
  * and has not, and the bounds below are the validator's, not a preference:
- * at least 15 minutes so a person can notice and dispute, at most 24 hours
- * so a long window cannot lock the merchant's capital indefinitely.
+ * at least 15 minutes after the latest the transaction can land, so a
+ * person can notice and dispute, and at most 30 after the earliest, so a
+ * long window cannot park the merchant's capital.
  *
- * These used to allow one minute, which the validator now rejects — the SDK
- * would happily build a transaction that could not settle.
+ * With the window's start three minutes back and its end five ahead, a
+ * window of up to 22 minutes fits under that ceiling.
  */
 const MIN_WINDOW_MIN = 15;
-const MAX_WINDOW_MIN = 24 * 60;
+const MAX_WINDOW_MIN = 22;
 
 const Params = z.object({
   orderId: z.string(),
-  /** Minutes of dispute window. The validator enforces 15 to 1440. */
+  /** Minutes of dispute window, from the end of the validity range. 15 to 22. */
   disputeWindowMin: z
     .number()
     .int()
@@ -39,10 +47,12 @@ export const markPaid = (client: QrpayClient) => {
         fromTx(async () => {
           const signer = await walletPkh(client.cfg.lucid);
           const now = Date.now();
+          // The window is measured from the latest this can land.
+          const until = now + VALIDITY_AHEAD_MS;
           const newDatum: typeof OrderDatum = {
             ...order.datum,
             status: "Paid",
-            dispute_deadline: BigInt(now + p.disputeWindowMin * 60_000),
+            dispute_deadline: BigInt(until + p.disputeWindowMin * 60_000),
           };
           return beginSpend(client, order, "MarkPaid")
             .pay.ToContract(
@@ -52,7 +62,7 @@ export const markPaid = (client: QrpayClient) => {
             )
             .addSignerKey(signer)
             .validFrom(now - VALIDITY_SLACK_MS)
-            .validTo(now + 5 * 60_000)
+            .validTo(until)
             .complete({ setCollateral: COLLATERAL_LOVELACE });
         }),
       ),

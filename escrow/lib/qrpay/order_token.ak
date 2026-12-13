@@ -67,12 +67,15 @@ pub fn input_holds_token(
 /// when the script is deployed rather than compiled into the source — so
 /// the same code serves Preprod and mainnet, and choosing the fee address
 /// does not mean editing and re-auditing the validator.
+///
+/// `latest_now` is the UPPER bound of the lock's validity range: the
+/// latest the transaction can land. See `helpers.lower_bound`.
 pub fn opens_honestly(
   order: Order,
   fee_addr: ByteArray,
   min_fee_bps: Int,
   settlement: Settlement,
-  now: Int,
+  latest_now: Int,
   locked: Value,
 ) -> Bool {
   and {
@@ -109,10 +112,12 @@ pub fn opens_honestly(
     // destination are fixed by the deployed parameters.
     (order.fee_addr == fee_addr)?,
     (order.fee_bps >= min_fee_bps)?,
-    // Nor are the deadlines. A buyer who set accept_deadline in the past
-    // could cancel instantly; one who set it far out could strand a
-    // merchant's acceptance window.
-    (order.accept_deadline > now)?,
+    // The merchant must be able to accept: the deadline is still ahead
+    // however late this transaction lands. Checked against the lower
+    // bound, a backdated range locked an order that had already expired
+    // (review-v1, F-01). Neither deadline is capped, and a buyer may
+    // cancel a Placed order at any time whatever its accept deadline.
+    (order.accept_deadline > latest_now)?,
     (order.complete_deadline > order.accept_deadline)?,
     // The escrow has to actually contain what the datum claims.
     (quantity_of(locked, order.usdc_policy, order.usdc_name) == order.usdc_amount)?,

@@ -1,0 +1,81 @@
+anyqr - Cardano mainnet identifiers
+Checked against the chain on 11 December 2026. Escrow updated on 12 December 2026.
+
+ESCROW CONTRACT (Plutus V3), live since 12 December 2026
+Script hash: 43bcfa82718af47cec3f871d4cb0aecdbaa204780290b759faee5123
+Address:     addr1w9pme75zwx90gl8v87r36n9s4mxm4gsy0qpfpd6elth9zgczmnakp
+Same parameters as the escrow it replaced: fee address and 0.25% fee, USDM and USDCx,
+the three resolver keys below with 2 needed. It replaced 29c70ce0 after a security review;
+that escrow held no orders when the site moved.
+
+ORDER TOKEN
+Policy ID: 43bcfa82718af47cec3f871d4cb0aecdbaa204780290b759faee5123
+(The escrow validator also mints the token. Asset name = order ID. Minted at place, burned when the order ends.)
+
+PREVIOUS ESCROW (6 to 12 December 2026)
+Script hash / policy ID: 29c70ce09dfad9ac82641a3c0a0736c2408eeaa52b0b38be1aa18c38
+Address:     addr1wy5uwr8qnhadntyzvsdrczs8xmpyprh2554skw97r2sccwqajpw7v
+
+STABLECOINS
+USDCx: 1f3aec8bfe7ea4fe14c5f121e2a92e301afe414147860d557cac7e34 (asset name 5553444378)
+USDM:  c48cbb3d5e57ed56e276bc45f99ab39abe94e6cd7ac39fb402da47ad (asset name 0014df105553444d)
+
+ORDERS
+The 3 December test orders ran on our first mainnet escrow
+(script hash 1cae83c12619e2e5a77a34906a230e011a199b8c6c15be545b4ab2ad).
+On 6 December we replaced it with escrow 29c70ce0 (the previous escrow above), with new resolver keys.
+The orders below are on that escrow, all on 6 December 2026, all in USDM.
+Each transaction carries the CIP-20 message (label 674) "anyqr/1", step, order ID.
+
+Order 5c32a82e05234930 - completed
+  place (lock)     82d43f2f183286601ac5eb62f826c6a1ab772c9d2eff8b6a50155787d66f94d6  buyer
+  accept           b201614abda7dc545f609929f4b91023d1e84e0a2b216d33455c87a303777fc5  merchant
+  set-addr         d8e4bb0d70920eff71b3d928e2546b9ce19f7f8ad74af9b2bfe106b363b3453c  buyer
+  confirm-release  aba04079a2bcb60ae64a26992d51482057941d89a5dbbf8283143435029e8d68  buyer (0.25% fee paid to the fee address)
+
+Order 4cbe07057b6c613f - cancelled before accept
+  place (lock)     635ccf4a352be99986b4de5162c17c6a243a002b3b3c0c31a75595621d026cef  buyer
+  cancel           1094000d4387be4ba120d04c83ade2f7a80b0be8815d1b51477d35d0b730ea5d  buyer
+
+Order ff50e385c9d463d6 - disputed, ruled for the buyer
+  place (lock)     7894b4338c7906e2af00a4b109cc1a880f358b64aff95465129a307c65afb29e  buyer
+  accept           f027faf2640a76927cb4e8aab5df9d91d78f45caf9139b9e4144a0fdd2dec459  merchant
+  set-addr         9903ab4926464aa73cab64338b88fccbef423d821c87f907e824805c7cf4fc15  buyer
+  dispute          b296a022162f3ba9f4e6649b6bafa3099f3ccfc4aaca5a229115bab3dbf1f8bf  buyer
+  resolve          db9a7cc83d350ed88cd4d5e4c03cb473259bd79f465460723f10da062984023f  resolvers 1 and 2
+
+Order 88fefe52dca900f3 - disputed, ruled for the merchant
+  place (lock)     43a39d702c3c122abdda23658345312821c7921def7c3bce3ae62a370ee1d992  buyer
+  accept           ca85daddd98d925504ebcffea67b5f9a38ed897055d98dd3c6d6937d4a589e3d  merchant
+  set-addr         414b8db0a44be79d1b489d2fc9472f0c6d81bcbb2144430e466bcfb781ee24bd  buyer
+  dispute          a66dc64bbc932122bb7ff329fb35021bab3230fd9c92ec2959fbe1173d70146c  buyer
+  resolve          9077ac18230b35400b1c311dcc504a8488233e9be89453af0daca89b63d655c3  resolvers 1 and 2
+
+Fees: whoever signs a step pays its network fee from their own wallet, except for resolve.
+A resolve transaction spends only the escrow. Its fee came from the ADA held in the order,
+and the remaining ADA (about 1.88) went to resolver 2.
+
+WALLETS
+Buyer:       stake1u92detr6e2yu7jpfg2cqccpee0vw3ymlsp2nk0wc4wutuxsalrhrn
+Merchant:    stake1u88pyqemj0a344tmacve6v7ryefrjhuyq2uqqa203aknlecy3fnfp
+Resolver 1:  stake1ux9g3cw82an59a5z9dxsp32g70ak8y8vjj0z73cu89ztp8g8tgfee  (key hash 7c3bbe0b91aa4d01aab1b1aed94663ef70276d71fb70cd37d46436bf)
+Resolver 2:  stake1u9t09gs685zu6u0r850rh9gutj5dy8nsg4v79xtklhz3zzs0a0vty  (key hash 5d1babce57ba9e86eab846e42a9e7364e7dc7a0854bd5ba60fbb932b)
+Resolver 3:  stake1ux7kynraqf7nd7vj83vmwjepq4f5dedk3qfpg9vc5j0a4nqgknssk  (key hash 55df308b9c1d7bedd35696cb4f595c005f94403c56d5925eb99fe2b6, has not signed yet)
+Fee address (0.25%): addr1q9uvndpwa73nsu3eery56x7v024m02jf4pgv5m60xlx3rf9w3sfj7hpynka36ysnvmg4wq9nfd9ewkkfa43fyatekzysc6ezeg
+
+DISPUTES AND QUOTES
+Resolver logic: inside the escrow contract, with no separate script. A ruling needs 2 of the 3 resolver keys above.
+Signed rate quotes are published at the identity contract:
+  Script hash / policy ID: 12f27fa8961630caddf6b22914d4cfadb62889e4366e946797199ba0
+  Address: addr1wyf0ylagjctrpjka76ezj9x5e7kmv2yfusmxa9r8juvehgqxxy8nu
+  Metadata labels: 170 (CIP-0170 envelope) and 1170 (anyqr quote record; not yet registered in CIP-10)
+
+CIP-0170
+Identifier we will declare: issuer AID EFc0ZP4iul_JQT2P2hxIvmlf-8msPrpbrUiZgkD741p4
+Schema SAID: EF9DgPg1uIXFg2IxzGAueJ6vrhmxr3cdJcmN7sLrPS7y
+First AUTH_BEGIN: 56002fdf81093f681c0df3a9820902db780a20b17bf7b88897b678fc82267ceb (11 December 2026, block 14314871)
+First ATTEST after it: 2dfb6193931e85530b777e06810b44ea3c15247203525a2f3256c44311f0555b (11 December 2026, block 14314873, a rate quote)
+Both are for AID EJZLnN9c2UylToYbl8CZOU7TXArG0BcKW8qKG-gdNLGq and signed by the merchant wallet
+stake1uy25gpldezvsw9sh3g7wcrtgdh764lnx80mn2fygcp3ld4q3kvf4h (the merchant in our 3 December test orders).
+The ATTEST passes all four CIP-0170 verification steps. Its AUTH_BEGIN carries a credential from the issuer above, under the schema above.
+The 7 identity records published earlier (3-6 December) came before the issuer was set up, so they have no AUTH_BEGIN.

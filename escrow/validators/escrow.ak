@@ -20,7 +20,8 @@ use cardano/transaction.{
 }
 use qrpay/helpers.{
   count_signed, find_continuing_output, keeps_resolve_deadline, lower_bound,
-  pays_out, preserves_escrow, signed_by, value_paid_to_pkh,
+  pays_out, preserves_escrow, signed_by, sole_script_input, upper_bound,
+  value_paid_to_pkh,
 }
 use qrpay/order_token.{
   burns_one, holds_token, input_holds_token, mints_nothing, mints_one,
@@ -85,7 +86,7 @@ validator escrow(
           fee_addr,
           min_fee_bps,
           settlement,
-          lower_bound(tx.validity_range),
+          upper_bound(tx.validity_range),
           locked.value,
         )?,
       }
@@ -117,6 +118,11 @@ validator escrow(
     expect Script(own_policy) = own_address.payment_credential
     let token = token_name(order)
     expect input_holds_token(own_input, own_policy, token)?
+    // ONE ORDER PER TRANSACTION, on every branch, terminal or continuing.
+    // Each branch below checks the outputs as if its order were alone, so
+    // two orders spent together could share one payout or one continuing
+    // output while the second escrow went elsewhere (review-v1, F-02).
+    expect sole_script_input(tx.inputs, own_policy)?
 
     when action is {
       // --- merchant claims the order ------------------------------------
@@ -130,8 +136,10 @@ validator escrow(
         // nothing anywhere: it is a trade that exists only to be counted,
         // and adoption here is counted from these transactions.
         expect merchant != order.user
-        // must be before accept_deadline
-        expect lower_bound(tx.validity_range) < order.accept_deadline
+        // Must be before accept_deadline however late the transaction
+        // lands, so the UPPER bound. The lower one let a backdated range
+        // accept after the deadline (review-v1, F-01).
+        expect upper_bound(tx.validity_range) < order.accept_deadline
         // An identity is required to take an order: the AID is what ties
         // a trade to something a buyer can check, and an empty one would
         // make the field decorative.
@@ -203,7 +211,8 @@ validator escrow(
         expect (order.status == Accepted)?
         expect Some(m) = order.merchant
         expect (signed_by(signers, order.user) || signed_by(signers, m))?
-        let now = lower_bound(tx.validity_range)
+        let earliest = lower_bound(tx.validity_range)
+        let latest = upper_bound(tx.validity_range)
         let cont = find_continuing_output(tx.outputs, own_address)
         expect InlineDatum(new_data) = cont.datum
         expect new_order: Order = new_data
@@ -217,13 +226,18 @@ validator escrow(
           (new_order.merchant_aid == order.merchant_aid)?,
           (new_order.max_order_usdc == order.max_order_usdc)?,
           (new_order.encrypted_payment_addr == order.encrypted_payment_addr)?,
-          (new_order.dispute_deadline >= now + 900_000)?,
-          // Capped at 30 minutes. It was 24 hours, which left a merchant's
-          // float parked for a day on an order the buyer had gone quiet
-          // on. The floor of 15 minutes is what protects a buyer who has
-          // not spoken yet; the ceiling is what lets a merchant recycle
-          // capital, which is the only reason they run a desk at all.
-          (new_order.dispute_deadline <= now + 1_800_000)?,
+          // At least 15 minutes after the latest this can land, so the
+          // buyer's window is real however the range is set: from the
+          // lower bound, a backdated range wrote a window that had already
+          // closed (review-v1, F-01).
+          (new_order.dispute_deadline >= latest + 900_000)?,
+          // Capped at 30 minutes from the earliest it can land. It was 24
+          // hours, which left a merchant's float parked for a day on an
+          // order the buyer had gone quiet on. The floor of 15 minutes is
+          // what protects a buyer who has not spoken yet; the ceiling is
+          // what lets a merchant recycle capital, which is the only reason
+          // they run a desk at all.
+          (new_order.dispute_deadline <= earliest + 1_800_000)?,
           keeps_resolve_deadline(order, new_order)?,
         }
       }
@@ -302,16 +316,22 @@ validator escrow(
         expect mints_nothing(tx.mint)?
         expect Some(m) = order.merchant
         expect signed_by(signers, order.user) || signed_by(signers, m)
-        let now = lower_bound(tx.validity_range)
+        let earliest = lower_bound(tx.validity_range)
+        let latest = upper_bound(tx.validity_range)
         // Only valid mid-flight, and only inside the window that belongs
         // to this state. From Paid that is the dispute window, because
         // after it the merchant may already have been paid and there is
         // nothing left to freeze. From Accepted it is the complete
         // deadline, so a merchant who sent the cash can still escalate
         // before the buyer force-refunds.
+        //
+        // "Still inside" is the UPPER bound. Read from the lower one, a
+        // buyer backdated the range, disputed long after the merchant had
+        // paid, and wrote a resolve deadline already past, so the timeout
+        // refunded them at once (review-v1, F-01).
         expect or {
-            order.status == Accepted && now <= order.complete_deadline,
-            order.status == Paid && now <= order.dispute_deadline,
+            order.status == Accepted && latest <= order.complete_deadline,
+            order.status == Paid && latest <= order.dispute_deadline,
           }
         let cont = find_continuing_output(tx.outputs, own_address)
         expect InlineDatum(new_data) = cont.datum
@@ -333,10 +353,12 @@ validator escrow(
           // buyer is refunded by TimeoutRefund. Bounded on BOTH sides
           // because each side would game a different one: a later
           // deadline suits a merchant hunting for a proof, an earlier
-          // one suits a buyer who wants their money back. The hour of
-          // slack absorbs validity-range imprecision, nothing more.
-          (new_order.resolve_deadline >= now + 172_800_000)?,
-          (new_order.resolve_deadline <= now + 176_400_000)?,
+          // one suits a buyer who wants their money back. The floor counts
+          // from the latest this can land and the ceiling from the
+          // earliest, so neither side can move it by choosing the range;
+          // the hour between them is the room a real range needs.
+          (new_order.resolve_deadline >= latest + 172_800_000)?,
+          (new_order.resolve_deadline <= earliest + 176_400_000)?,
         }
       }
 
@@ -714,6 +736,7 @@ test cancel_fails_if_accepted() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -807,6 +830,7 @@ test complete_fails_before_dispute_deadline() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_merchant_pkh],
@@ -836,6 +860,7 @@ test complete_fails_underpaid() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount - 1)],
     extra_signatories: [t_merchant_pkh],
@@ -929,6 +954,7 @@ test confirm_and_release_fails_without_user_signature() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_merchant_pkh],
@@ -950,6 +976,7 @@ test confirm_and_release_fails_underpaid() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount - 1)],
     extra_signatories: [t_user_pkh],
@@ -973,6 +1000,7 @@ test confirm_and_release_fails_paying_user() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -995,6 +1023,7 @@ test confirm_and_release_fails_when_placed() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1017,6 +1046,7 @@ test confirm_and_release_fails_when_disputed() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1166,6 +1196,7 @@ test refund_fails_before_complete_deadline() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1201,6 +1232,7 @@ test refund_fails_from_paid_even_after_the_deadline() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1222,6 +1254,7 @@ test refund_fails_without_user_signature() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [t_merchant_pkh],
@@ -1244,6 +1277,7 @@ test refund_fails_paying_merchant() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1266,12 +1300,13 @@ test refund_fails_paying_merchant() fail {
 
 test raise_dispute_by_user() {
   let order = t_accepted_order()
-  // now = 1_000_000 (the validity range below), so the clock lands at
-  // now + 48h. RaiseDispute is the one branch allowed to move it.
+  // The range below is [1_000_000, 1_500_000], so the clock lands 48h
+  // after the latest the transaction can land. RaiseDispute is the one
+  // branch allowed to move it.
   let new_order = Order {
     ..order,
     status: Disputed,
-    resolve_deadline: 173_800_000,
+    resolve_deadline: 1_500_000 + 172_800_000,
   }
   let input = t_escrow_utxo(order)
   let tx = Transaction {
@@ -1301,7 +1336,7 @@ test raise_dispute_by_merchant_from_paid() {
   let new_order = Order {
     ..order,
     status: Disputed,
-    resolve_deadline: 173_800_000,
+    resolve_deadline: 1_500_000 + 172_800_000,
   }
   let input = t_escrow_utxo(order)
   let tx = Transaction {
@@ -1708,6 +1743,7 @@ test confirm_and_release_fails_without_the_fee_output() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [t_user_pkh],
@@ -1730,6 +1766,7 @@ test confirm_and_release_fails_if_merchant_shorted() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [
       t_payout(t_merchant_pkh, t_merchant_amount - 1),
@@ -1754,6 +1791,7 @@ test confirm_and_release_fails_if_fee_underpaid() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [
       t_payout(t_merchant_pkh, t_merchant_amount),
@@ -2069,6 +2107,7 @@ test timeout_refund_fails_before_the_deadline() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [],
@@ -2093,6 +2132,7 @@ test timeout_refund_fails_if_not_disputed() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount)],
     extra_signatories: [],
@@ -2116,6 +2156,7 @@ test timeout_refund_fails_if_it_pays_the_merchant() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
     extra_signatories: [],
@@ -2139,6 +2180,7 @@ test timeout_refund_fails_if_the_buyer_is_shorted() fail {
   let input = t_escrow_utxo(order)
   let tx = Transaction {
     ..placeholder,
+    mint: t_burn(order),
     inputs: [input],
     outputs: [t_payout(t_user_pkh, order.usdc_amount - 1)],
     extra_signatories: [],
@@ -2911,6 +2953,821 @@ test resolve_pays_in_the_order_own_coin() fail {
     Some(order),
     Resolve { to_merchant: True },
     input.output_reference,
+    tx,
+  )
+}
+
+// ----------------------------------------------------------------------------
+// review-v1 F-01: time is read from the bound the signer cannot move
+// ----------------------------------------------------------------------------
+//
+// The ledger guarantees only `lower <= now < upper`, and the builder picks
+// both. "Not yet passed" reads `upper`; "has passed" reads `lower`; a
+// deadline written as now+N is at least upper+N and at most lower+N_max.
+// Each attack below was accepted by the escrow deployed before review-v1
+// (the reviewer's proofs of concept); each sits beside the honest
+// transaction it imitates, which must still pass.
+
+const r_now: Int = 1_800_000_000_000
+
+const r_hour: Int = 3_600_000
+
+const r_minute: Int = 60_000
+
+fn r_accepted(accept_dl: Int, complete_dl: Int) -> Order {
+  Order {
+    ..t_accepted_order(),
+    accept_deadline: accept_dl,
+    complete_deadline: complete_dl,
+    encrypted_payment_addr: t_ciphertext,
+  }
+}
+
+fn r_paid(dispute_dl: Int) -> Order {
+  Order {
+    ..r_accepted(r_now - 2 * r_hour, r_now + r_hour),
+    status: Paid,
+    dispute_deadline: dispute_dl,
+  }
+}
+
+fn r_disputed(resolve_dl: Int) -> Order {
+  Order {
+    ..r_paid(r_now - r_hour),
+    status: Disputed,
+    resolve_deadline: resolve_dl,
+  }
+}
+
+fn r_continue(
+  order: Order,
+  next: Order,
+  signer: ByteArray,
+  range,
+) -> Transaction {
+  Transaction {
+    ..placeholder,
+    inputs: [t_escrow_utxo(order)],
+    outputs: [t_continuing_output(next)],
+    extra_signatories: [signer],
+    validity_range: range,
+  }
+}
+
+fn r_spend(order: Order, action: Action, tx: Transaction) -> Bool {
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    action,
+    t_escrow_utxo(order).output_reference,
+    tx,
+  )
+}
+
+fn r_lock(order: Order, range) -> Bool {
+  escrow.mint(
+    t_fee_pkh,
+    25,
+    t_settlement(),
+    Void,
+    t_escrow_hash,
+    Transaction { ..t_lock_tx(order, 1, 0), validity_range: range },
+  )
+}
+
+fn r_mark(order: Order, dispute_dl: Int, range) -> Bool {
+  r_spend(
+    order,
+    MarkPaid,
+    r_continue(
+      order,
+      Order { ..order, status: Paid, dispute_deadline: dispute_dl },
+      t_merchant_pkh,
+      range,
+    ),
+  )
+}
+
+fn r_dispute(order: Order, resolve_dl: Int, signer: ByteArray, range) -> Bool {
+  r_spend(
+    order,
+    RaiseDispute,
+    r_continue(
+      order,
+      Order { ..order, status: Disputed, resolve_deadline: resolve_dl },
+      signer,
+      range,
+    ),
+  )
+}
+
+fn r_accept(order: Order, range) -> Bool {
+  let next = Order {
+    ..order,
+    merchant: Some(t_merchant_pkh),
+    merchant_pubkey: t_merchant_pubkey,
+    merchant_aid: Some(t_merchant_aid),
+    max_order_usdc: Some(1_000_000),
+    status: Accepted,
+  }
+  r_spend(
+    order,
+    Accept {
+      merchant: t_merchant_pkh,
+      merchant_pubkey: t_merchant_pubkey,
+      merchant_aid: t_merchant_aid,
+      max_order_usdc: 1_000_000,
+    },
+    r_continue(order, next, t_merchant_pkh, range),
+  )
+}
+
+fn r_placed(accept_dl: Int) -> Order {
+  Order {
+    ..t_base_order(),
+    accept_deadline: accept_dl,
+    complete_deadline: accept_dl + 20 * r_minute,
+  }
+}
+
+fn r_honest() {
+  interval.between(r_now - 3 * r_minute, r_now + 5 * r_minute)
+}
+
+// -- the lock --------------------------------------------------------------
+
+test f01_lock_the_apps_way_passes() {
+  r_lock(
+    Order {
+      ..t_honest_lock(),
+      accept_deadline: r_now + 10 * r_minute,
+      complete_deadline: r_now + 30 * r_minute,
+    },
+    r_honest(),
+  )
+}
+
+test f01_lock_backdated_with_an_expired_accept_deadline_is_refused() fail {
+  r_lock(
+    Order {
+      ..t_honest_lock(),
+      accept_deadline: r_now - r_hour,
+      complete_deadline: r_now + r_hour,
+    },
+    interval.between(r_now - 2 * r_hour, r_now + r_minute),
+  )
+}
+
+test f01_lock_with_an_open_ended_range_is_refused() fail {
+  r_lock(
+    Order {
+      ..t_honest_lock(),
+      accept_deadline: r_now + 10 * r_minute,
+      complete_deadline: r_now + 30 * r_minute,
+    },
+    interval.after(r_now - 3 * r_minute),
+  )
+}
+
+test f01_lock_whose_range_reaches_the_accept_deadline_is_refused() fail {
+  r_lock(
+    Order {
+      ..t_honest_lock(),
+      accept_deadline: r_now + 5 * r_minute,
+      complete_deadline: r_now + 30 * r_minute,
+    },
+    r_honest(),
+  )
+}
+
+test f01_lock_whose_range_ends_just_before_the_accept_deadline_passes() {
+  r_lock(
+    Order {
+      ..t_honest_lock(),
+      accept_deadline: r_now + 5 * r_minute + 1,
+      complete_deadline: r_now + 30 * r_minute,
+    },
+    r_honest(),
+  )
+}
+
+// -- Accept ----------------------------------------------------------------
+
+test f01_accept_the_apps_way_passes() {
+  r_accept(
+    r_placed(r_now + 10 * r_minute),
+    interval.between(r_now - r_minute, r_now + 10 * r_minute - 1_000),
+  )
+}
+
+test f01_accept_backdated_after_the_deadline_is_refused() fail {
+  r_accept(
+    r_placed(r_now - r_hour),
+    interval.between(r_now - 2 * r_hour, r_now + r_minute),
+  )
+}
+
+test f01_accept_with_an_open_ended_range_is_refused() fail {
+  r_accept(r_placed(r_now + 10 * r_minute), interval.after(r_now - r_minute))
+}
+
+test f01_accept_whose_range_ends_at_the_deadline_is_refused() fail {
+  r_accept(
+    r_placed(r_now + 10 * r_minute),
+    interval.between(r_now - r_minute, r_now + 10 * r_minute),
+  )
+}
+
+// -- MarkPaid --------------------------------------------------------------
+
+test f01_markpaid_the_sdks_way_passes() {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_mark(order, r_now + 5 * r_minute + 15 * r_minute, r_honest())
+}
+
+test f01_markpaid_backdated_a_day_open_ended_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  let backdated = r_now - 24 * r_hour
+  r_mark(order, backdated + 15 * r_minute, interval.after(backdated))
+}
+
+test f01_markpaid_backdated_a_day_with_a_finite_end_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  let backdated = r_now - 24 * r_hour
+  r_mark(
+    order,
+    backdated + 15 * r_minute,
+    interval.between(backdated, r_now + r_minute),
+  )
+}
+
+test f01_markpaid_window_a_millisecond_short_of_15_minutes_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_mark(order, r_now + 5 * r_minute + 15 * r_minute - 1, r_honest())
+}
+
+test f01_markpaid_window_past_30_minutes_from_the_start_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_mark(order, r_now - 3 * r_minute + 30 * r_minute + 1, r_honest())
+}
+
+test f01_markpaid_window_exactly_30_minutes_from_the_start_passes() {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_mark(order, r_now - 3 * r_minute + 30 * r_minute, r_honest())
+}
+
+/// A range wider than 15 minutes leaves no deadline that is both 15
+/// minutes past its end and 30 past its start.
+test f01_markpaid_with_a_range_wider_than_15_minutes_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_mark(
+    order,
+    r_now + 16 * r_minute + 15 * r_minute,
+    interval.between(r_now, r_now + 16 * r_minute),
+  )
+}
+
+/// The follow-on Complete is legitimate once a real window has passed,
+/// and still fails inside it.
+test f01_complete_inside_the_window_is_refused() fail {
+  let order = r_paid(r_now + 20 * r_minute)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    Complete,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
+      validity_range: interval.between(r_now, r_now + 5 * r_minute),
+    },
+  )
+}
+
+test f01_complete_after_the_window_passes() {
+  let order = r_paid(r_now - r_minute)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    Complete,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
+      validity_range: interval.after(r_now),
+    },
+  )
+}
+
+// -- RaiseDispute ----------------------------------------------------------
+
+test f01_dispute_from_paid_the_sdks_way_passes() {
+  r_dispute(
+    r_paid(r_now + 10 * r_minute),
+    r_now + 5 * r_minute + 48 * r_hour,
+    t_user_pkh,
+    r_honest(),
+  )
+}
+
+test f01_dispute_backdated_50_hours_open_ended_is_refused() fail {
+  let backdated = r_now - 50 * r_hour
+  r_dispute(
+    r_paid(r_now + 10 * r_minute),
+    backdated + 48 * r_hour,
+    t_user_pkh,
+    interval.after(backdated),
+  )
+}
+
+test f01_dispute_backdated_50_hours_with_a_finite_end_is_refused() fail {
+  let backdated = r_now - 50 * r_hour
+  r_dispute(
+    r_paid(r_now + 10 * r_minute),
+    backdated + 48 * r_hour,
+    t_user_pkh,
+    interval.between(backdated, r_now + r_minute),
+  )
+}
+
+/// After the dispute window: the merchant may already have been paid.
+test f01_dispute_backdated_after_the_window_closed_is_refused() fail {
+  let backdated = r_now - 50 * r_hour
+  r_dispute(
+    r_paid(r_now - r_hour),
+    r_now - 50 * r_hour + 48 * r_hour,
+    t_user_pkh,
+    interval.between(backdated, r_now + r_minute),
+  )
+}
+
+test f01_dispute_whose_range_reaches_past_the_window_is_refused() fail {
+  r_dispute(
+    r_paid(r_now + r_minute),
+    r_now + 5 * r_minute + 48 * r_hour,
+    t_user_pkh,
+    r_honest(),
+  )
+}
+
+test f01_dispute_whose_range_ends_at_the_window_passes() {
+  r_dispute(
+    r_paid(r_now + 5 * r_minute),
+    r_now + 5 * r_minute + 48 * r_hour,
+    t_user_pkh,
+    r_honest(),
+  )
+}
+
+test f01_dispute_from_accepted_before_the_complete_deadline_passes() {
+  r_dispute(
+    r_accepted(r_now - 2 * r_hour, r_now + 5 * r_minute),
+    r_now + 5 * r_minute + 48 * r_hour,
+    t_merchant_pkh,
+    r_honest(),
+  )
+}
+
+test f01_dispute_from_accepted_backdated_past_the_complete_deadline_is_refused() fail {
+  r_dispute(
+    r_accepted(r_now - 3 * r_hour, r_now - 2 * r_hour),
+    r_now - 50 * r_hour + 48 * r_hour,
+    t_user_pkh,
+    interval.between(r_now - 50 * r_hour, r_now + r_minute),
+  )
+}
+
+test f01_dispute_clock_a_millisecond_short_of_48_hours_is_refused() fail {
+  r_dispute(
+    r_paid(r_now + 10 * r_minute),
+    r_now + 5 * r_minute + 48 * r_hour - 1,
+    t_user_pkh,
+    r_honest(),
+  )
+}
+
+test f01_dispute_clock_past_49_hours_from_the_start_is_refused() fail {
+  r_dispute(
+    r_paid(r_now + 10 * r_minute),
+    r_now - 3 * r_minute + 49 * r_hour + 1,
+    t_merchant_pkh,
+    r_honest(),
+  )
+}
+
+/// The follow-on TimeoutRefund still waits the full clock.
+test f01_timeout_refund_before_the_clock_runs_out_is_refused() fail {
+  let order = r_disputed(r_now + 47 * r_hour)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    TimeoutRefund,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_user_pkh, order.usdc_amount)],
+      validity_range: interval.between(r_now, r_now + 5 * r_minute),
+    },
+  )
+}
+
+test f01_timeout_refund_after_the_clock_passes() {
+  let order = r_disputed(r_now - r_minute)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    TimeoutRefund,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_user_pkh, order.usdc_amount)],
+      validity_range: interval.after(r_now),
+    },
+  )
+}
+
+test f01_refund_at_the_complete_deadline_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    Refund,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_user_pkh, order.usdc_amount)],
+      extra_signatories: [t_user_pkh],
+      validity_range: interval.after(r_now),
+    },
+  )
+}
+
+test f01_refund_after_the_complete_deadline_passes() {
+  let order = r_accepted(r_now - 2 * r_hour, r_now - 1)
+  let input = t_escrow_utxo(order)
+  r_spend(
+    order,
+    Refund,
+    Transaction {
+      ..placeholder,
+      mint: t_burn(order),
+      inputs: [input],
+      outputs: [t_payout(t_user_pkh, order.usdc_amount)],
+      extra_signatories: [t_user_pkh],
+      validity_range: interval.after(r_now),
+    },
+  )
+}
+
+// ----------------------------------------------------------------------------
+// review-v1 F-02: one escrow input per transaction
+// ----------------------------------------------------------------------------
+//
+// Order ids are chosen by the buyer, so two orders can share one. Every
+// branch checks the outputs as if its order were alone; spent together,
+// two orders could share one payout or one continuing output while the
+// second escrow went to whoever built the transaction.
+
+fn r_twin(order: Order) -> Input {
+  Input {
+    ..t_escrow_utxo(order),
+    output_reference: OutputReference {
+      transaction_id: #"cafe",
+      output_index: 1,
+    },
+  }
+}
+
+/// The second escrow, with its token, paid to `pkh`.
+fn r_loot(order: Order, pkh: ByteArray) -> Output {
+  Output {
+    address: Address {
+      payment_credential: VerificationKey(pkh),
+      stake_credential: None,
+    },
+    value: merge(
+      from_asset(order.usdc_policy, order.usdc_name, order.usdc_amount),
+      from_asset(t_escrow_hash, order.order_id, 1),
+    ),
+    datum: NoDatum,
+    reference_script: None,
+  }
+}
+
+/// Both inputs' validators must pass for the transaction to land; refusing
+/// either refuses it. Each test runs the first input's.
+fn r_both(order: Order, action: Action, tx: Transaction) -> Bool {
+  and {
+    escrow.spend(
+      t_fee_pkh,
+      0,
+      t_settlement(),
+      Some(order),
+      action,
+      t_escrow_utxo(order).output_reference,
+      tx,
+    ),
+    escrow.spend(
+      t_fee_pkh,
+      0,
+      t_settlement(),
+      Some(order),
+      action,
+      r_twin(order).output_reference,
+      tx,
+    ),
+  }
+}
+
+fn r_terminal_pair(
+  order: Order,
+  payee: ByteArray,
+  thief: ByteArray,
+  signer: List<ByteArray>,
+) -> Transaction {
+  Transaction {
+    ..placeholder,
+    mint: t_burn(order),
+    inputs: [t_escrow_utxo(order), r_twin(order)],
+    outputs: [t_payout(payee, order.usdc_amount), r_loot(order, thief)],
+    extra_signatories: signer,
+    validity_range: interval.between(r_now, r_now + 5 * r_minute),
+  }
+}
+
+fn r_continuing_pair(order: Order, next: Order, thief: ByteArray, signer) {
+  Transaction {
+    ..placeholder,
+    inputs: [t_escrow_utxo(order), r_twin(order)],
+    outputs: [t_continuing_output(next), r_loot(order, thief)],
+    extra_signatories: [signer],
+    validity_range: r_honest(),
+  }
+}
+
+// -- terminal branches -----------------------------------------------------
+
+/// The buyer releases two same-id orders and pays the merchant for one.
+test f02_confirm_two_orders_with_one_payout_is_refused() fail {
+  let order = t_accepted_order()
+  r_both(
+    order,
+    ConfirmAndRelease,
+    r_terminal_pair(order, t_merchant_pkh, t_user_pkh, [t_user_pkh]),
+  )
+}
+
+/// Complete needs no signature: anyone could take the second escrow.
+test f02_complete_two_orders_with_one_payout_is_refused() fail {
+  let order = r_paid(r_now - r_hour)
+  r_both(
+    order,
+    Complete,
+    r_terminal_pair(
+      order,
+      t_merchant_pkh,
+      #"77777777777777777777777777777777777777777777777777777777",
+      [],
+    ),
+  )
+}
+
+test f02_refund_two_orders_with_one_payout_is_refused() fail {
+  let order = r_accepted(r_now - 3 * r_hour, r_now - 2 * r_hour)
+  r_both(
+    order,
+    Refund,
+    r_terminal_pair(order, t_user_pkh, t_merchant_pkh, [t_user_pkh]),
+  )
+}
+
+test f02_timeout_refund_two_orders_with_one_payout_is_refused() fail {
+  let order = r_disputed(r_now - r_hour)
+  r_both(
+    order,
+    TimeoutRefund,
+    r_terminal_pair(
+      order,
+      t_user_pkh,
+      #"77777777777777777777777777777777777777777777777777777777",
+      [],
+    ),
+  )
+}
+
+test f02_cancel_two_orders_with_one_payout_is_refused() fail {
+  let order = t_base_order()
+  r_both(
+    order,
+    CancelUnaccepted,
+    r_terminal_pair(order, t_user_pkh, t_merchant_pkh, [t_user_pkh]),
+  )
+}
+
+test f02_resolve_two_orders_with_one_payout_is_refused() fail {
+  let order = r_disputed(r_now + r_hour)
+  r_both(
+    order,
+    Resolve { to_merchant: True },
+    r_terminal_pair(
+      order,
+      t_merchant_pkh,
+      t_admin_pkh,
+      [t_admin_pkh, t_admin2_pkh],
+    ),
+  )
+}
+
+// -- continuing branches ---------------------------------------------------
+
+/// The buyer shares the address on one of two accepted orders and takes
+/// the other escrow back.
+test f02_setpaymentaddr_two_orders_into_one_output_is_refused() fail {
+  let order = t_accepted_order()
+  r_both(
+    order,
+    SetPaymentAddr { encrypted: t_ciphertext },
+    r_continuing_pair(
+      order,
+      Order { ..order, encrypted_payment_addr: t_ciphertext },
+      t_user_pkh,
+      t_user_pkh,
+    ),
+  )
+}
+
+/// The merchant accepts two same-id orders into one and pockets the other.
+test f02_accept_two_orders_into_one_output_is_refused() fail {
+  let order = r_placed(r_now + 10 * r_minute)
+  let next = Order {
+    ..order,
+    merchant: Some(t_merchant_pkh),
+    merchant_pubkey: t_merchant_pubkey,
+    merchant_aid: Some(t_merchant_aid),
+    max_order_usdc: Some(1_000_000),
+    status: Accepted,
+  }
+  r_both(
+    order,
+    Accept {
+      merchant: t_merchant_pkh,
+      merchant_pubkey: t_merchant_pubkey,
+      merchant_aid: t_merchant_aid,
+      max_order_usdc: 1_000_000,
+    },
+    r_continuing_pair(order, next, t_merchant_pkh, t_merchant_pkh),
+  )
+}
+
+test f02_markpaid_two_orders_into_one_output_is_refused() fail {
+  let order = r_accepted(r_now - 2 * r_hour, r_now + r_hour)
+  r_both(
+    order,
+    MarkPaid,
+    r_continuing_pair(
+      order,
+      Order {
+        ..order,
+        status: Paid,
+        dispute_deadline: r_now + 5 * r_minute + 15 * r_minute,
+      },
+      t_merchant_pkh,
+      t_merchant_pkh,
+    ),
+  )
+}
+
+test f02_dispute_two_orders_into_one_output_is_refused() fail {
+  let order = r_paid(r_now + 10 * r_minute)
+  r_both(
+    order,
+    RaiseDispute,
+    r_continuing_pair(
+      order,
+      Order {
+        ..order,
+        status: Disputed,
+        resolve_deadline: r_now + 5 * r_minute + 48 * r_hour,
+      },
+      t_merchant_pkh,
+      t_merchant_pkh,
+    ),
+  )
+}
+
+// -- what the rule does and does not count ---------------------------------
+
+/// Two DIFFERENT orders, each paid in full, are refused too: no anyqr
+/// transaction spends two orders, and allowing it would need each branch
+/// to know which outputs are its own.
+test f02_two_different_orders_in_one_transaction_are_refused() fail {
+  let order = t_accepted_order()
+  let other = Order { ..order, order_id: #"feedface" }
+  let tx = Transaction {
+    ..placeholder,
+    mint: merge(t_burn(order), t_burn(other)),
+    inputs: [
+      t_escrow_utxo(order),
+      Input {
+        ..t_escrow_utxo(other),
+        output_reference: r_twin(other).output_reference,
+      },
+    ],
+    outputs: [t_payout(t_merchant_pkh, 2 * order.usdc_amount)],
+    extra_signatories: [t_user_pkh],
+    validity_range: r_honest(),
+  }
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    ConfirmAndRelease,
+    t_escrow_utxo(order).output_reference,
+    tx,
+  )
+}
+
+/// A second order parked under another stake credential is still this
+/// script's input.
+test f02_second_order_under_another_stake_key_is_refused() fail {
+  let order = t_accepted_order()
+  let twin = r_twin(order)
+  let tx = Transaction {
+    ..placeholder,
+    mint: t_burn(order),
+    inputs: [
+      t_escrow_utxo(order),
+      Input {
+        ..twin,
+        output: Output {
+          ..twin.output,
+          address: Address {
+            payment_credential: Script(t_escrow_hash),
+            stake_credential: Some(address.Inline(VerificationKey(t_user_pkh))),
+          },
+        },
+      },
+    ],
+    outputs: [
+      t_payout(t_merchant_pkh, order.usdc_amount),
+      r_loot(order, t_user_pkh),
+    ],
+    extra_signatories: [t_user_pkh],
+    validity_range: r_honest(),
+  }
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    ConfirmAndRelease,
+    t_escrow_utxo(order).output_reference,
+    tx,
+  )
+}
+
+/// The rule counts only this script's inputs: the wallet inputs that pay
+/// a real transaction's fee are untouched.
+test f02_one_order_with_wallet_inputs_passes() {
+  let order = t_accepted_order()
+  let wallet = Input {
+    output_reference: OutputReference {
+      transaction_id: #"beef",
+      output_index: 0,
+    },
+    output: Output {
+      address: Address {
+        payment_credential: VerificationKey(t_user_pkh),
+        stake_credential: None,
+      },
+      value: from_lovelace(10_000_000),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+  let tx = Transaction {
+    ..placeholder,
+    mint: t_burn(order),
+    inputs: [wallet, t_escrow_utxo(order), wallet],
+    outputs: [t_payout(t_merchant_pkh, order.usdc_amount)],
+    extra_signatories: [t_user_pkh],
+    validity_range: r_honest(),
+  }
+  escrow.spend(
+    t_fee_pkh,
+    0,
+    t_settlement(),
+    Some(order),
+    ConfirmAndRelease,
+    t_escrow_utxo(order).output_reference,
     tx,
   )
 }

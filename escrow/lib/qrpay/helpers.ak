@@ -1,9 +1,9 @@
 use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
 use aiken/interval.{Finite, Interval, IntervalBound}
-use cardano/address.{Address, VerificationKey}
+use cardano/address.{Address, Script, VerificationKey}
 use cardano/assets.{Value, quantity_of}
-use cardano/transaction.{Output}
+use cardano/transaction.{Input, Output}
 use qrpay/types.{Order}
 
 /// True if the transaction is signed by `pkh`.
@@ -14,9 +14,22 @@ pub fn signed_by(
   list.has(signatories, pkh)
 }
 
-/// Lower bound of the tx validity range in POSIX ms.
-/// Fails compile if the range is unbounded — we require a lower bound for
-/// every state transition that reads time.
+/// Lower bound of the tx validity range in POSIX ms: the EARLIEST the
+/// transaction can land. Fails if the range has no finite lower bound.
+///
+/// WHICH BOUND, AND WHY IT MATTERS. The ledger accepts a transaction
+/// whenever the current slot lies inside its range, and the builder picks
+/// the range, so either bound can sit far from the real time. All that is
+/// certain is `lower <= now < upper`. So:
+///
+///   "a deadline has passed"      reads `lower`  (lower > d means now > d)
+///   "a deadline has not passed"  reads `upper`  (upper <= d means now < d)
+///   a deadline written as now+N  is at least `upper` + N and at most
+///                                `lower` + N_max
+///
+/// Reading `lower` for "not passed" let a signer backdate the range and
+/// act after any deadline, or write one already in the past (review-v1,
+/// F-01).
 pub fn lower_bound(range: Interval) -> Int {
   when range.lower_bound is {
     IntervalBound { bound_type: Finite(t), .. } -> t
@@ -24,7 +37,9 @@ pub fn lower_bound(range: Interval) -> Int {
   }
 }
 
-/// Upper bound of the tx validity range in POSIX ms.
+/// Upper bound of the tx validity range in POSIX ms: the LATEST the
+/// transaction can land. Fails if the range is open-ended. See
+/// `lower_bound` for which checks read which bound.
 pub fn upper_bound(range: Interval) -> Int {
   when range.upper_bound is {
     IntervalBound { bound_type: Finite(t), .. } -> t
@@ -43,6 +58,23 @@ pub fn find_continuing_output(
     [only] -> only
     _ -> fail @"expected exactly one continuing output"
   }
+}
+
+/// True if exactly one input of the transaction sits at this script.
+///
+/// Every check a branch makes reads the outputs as if its order were the
+/// only one in the transaction: "the merchant received at least the
+/// amount", "exactly one continuing output". Two orders spent together
+/// can then be satisfied by ONE payout or ONE continuing output, and the
+/// second escrow leaves to whoever built the transaction (review-v1,
+/// F-02). Order ids are chosen by the buyer, so two orders can share one.
+/// Counted by payment credential, so the stake part of an address cannot
+/// hide a second input.
+pub fn sole_script_input(inputs: List<Input>, script: ByteArray) -> Bool {
+  list.count(
+    inputs,
+    fn(i) { i.output.address.payment_credential == Script(script) },
+  ) == 1
 }
 
 /// Value of a specific asset held in `val`.

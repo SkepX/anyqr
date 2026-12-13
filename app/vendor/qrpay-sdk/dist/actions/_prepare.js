@@ -32,12 +32,29 @@ export { okAsync };
  * One slot in the future: the transaction was rejected as not yet valid,
  * intermittently and only under load. Three minutes absorbs the lag.
  *
- * Widening it does not weaken anything: validators read `now` from this
- * bound to check that deadlines are still ahead, and deadlines are set in
- * minutes or hours. A lower bound three minutes stale makes those checks
- * marginally more generous, never unsound.
+ * This used to say widening it could never be unsound, because validators
+ * read "now" from this bound. That held only for transactions this SDK
+ * built: anyone else could backdate the bound by days and act after any
+ * deadline (review-v1, F-01). The validator now reads the lower bound only
+ * for "a deadline has passed" and the upper bound for "not yet passed", so
+ * the slack here can only make a transaction stricter on itself.
  */
 export const VALIDITY_SLACK_MS = 180_000;
+/** How far ahead a transaction's validity window ends, at most. */
+export const VALIDITY_AHEAD_MS = 5 * 60_000;
+/**
+ * The end of a validity window that must close by `deadline`.
+ *
+ * The validator checks "still before the deadline" against the UPPER bound
+ * (the latest the transaction can land), so near a deadline the window
+ * shrinks to end at it. Throws when too little of it is left to land in.
+ */
+export const validUntil = (now, deadline, what) => {
+    const end = Math.min(now + VALIDITY_AHEAD_MS, deadline);
+    if (end - now < 30_000)
+        throw new Error(`${what} closed at ${new Date(deadline).toISOString()}`);
+    return end;
+};
 /**
  * Collateral for every transaction that runs a script.
  *
@@ -53,4 +70,35 @@ export const VALIDITY_SLACK_MS = 180_000;
  * the chain disagrees with that evaluation.
  */
 export const COLLATERAL_LOVELACE = 2000000n;
+/**
+ * Complete a transaction that ends an order in one party's favour, built
+ * by someone else: a ruling, built by a resolver, or a timed-out refund,
+ * which anyone may push.
+ *
+ * Left to the defaults, the order's leftover ADA (the deposits the buyer
+ * and merchant put in as the order moved) became the BUILDER's change. A
+ * mainnet ruling was proposed that paid the refunded buyer 1.17 ADA and
+ * the resolver who built it 1.88 ADA of that order's deposits. Now the
+ * order alone pays, fee included, and the winner's one output carries
+ * everything else: the builder pays and keeps nothing.
+ *
+ * TWO PASSES, because the fee is only known once built. Sending change to
+ * the winner instead would be one pass, but Lucid returns collateral to
+ * the change address too: a ruling that failed on chain would have handed
+ * the builder's whole collateral coin to the winner (seen on Preprod). So
+ * the first pass measures the fee with change going to the builder, and
+ * the second pays the winner the order's ADA less that fee. The second is
+ * one output smaller, so its own fee is a little lower, and the difference
+ * (a few thousand lovelace) goes to the fee rather than to anyone.
+ *
+ * `build` must add the winner's output with exactly the lovelace it is
+ * given. An order in either state holds well over that output's minimum
+ * ADA plus a fee, so no wallet input is needed.
+ */
+export const completeFor = async (build, orderLovelace) => {
+    const opts = { setCollateral: COLLATERAL_LOVELACE, coinSelection: false };
+    const probe = await build(0n).complete(opts);
+    const fee = probe.toTransaction().body().fee();
+    return build(orderLovelace - fee).complete({ ...opts, includeLeftoverLovelaceAsFee: true });
+};
 //# sourceMappingURL=_prepare.js.map

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { err } from "../errors.js";
 import { beginSpend, orderUnit } from "./_common.js";
-import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
+import { completeFor, executeTx, fromTx, parseParams } from "./_prepare.js";
 
 /**
  * An unresolved dispute times out, and the buyer is refunded in full.
@@ -50,13 +50,17 @@ export const timeoutRefund = (client: QrpayClient) => {
           return errAsync(
             err("VALIDATION_ERROR", `targetAddress belongs to ${supplied}, but the buyer is ${order.datum.user}`),
           );
+        const validTo = Date.now() + 5 * 60_000;
         return fromTx(async () =>
-          beginSpend(client, order, "TimeoutRefund")
-            .pay.ToAddress(p.targetAddress, { [orderUnit(order)]: order.datum.usdc_amount })
-            // The validator reads the LOWER bound: strictly after the deadline.
-            .validFrom(deadline + 1000)
-            .validTo(Date.now() + 5 * 60_000)
-            .complete({ setCollateral: COLLATERAL_LOVELACE }),
+          completeFor(
+            (lovelace) =>
+              beginSpend(client, order, "TimeoutRefund")
+                .pay.ToAddress(p.targetAddress, { lovelace, [orderUnit(order)]: order.datum.usdc_amount })
+                // The validator reads the LOWER bound: strictly after the deadline.
+                .validFrom(deadline + 1000)
+                .validTo(validTo),
+            order.utxo.assets.lovelace,
+          ),
         );
       }),
     );

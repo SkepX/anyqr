@@ -2,7 +2,7 @@ import { Data, paymentCredentialOf } from "@lucid-evolution/lucid";
 import { z } from "zod";
 import { resolverSet } from "../client.js";
 import { OrderDatum } from "../types.js";
-import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_AHEAD_MS, VALIDITY_SLACK_MS, } from "./_prepare.js";
 import { feePkh } from "./_common.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 const ParamsSchema = z.object({
@@ -84,10 +84,10 @@ export const placeOrder = (client) => {
             ? minting.readFrom([client.cfg.escrowRef])
             : minting.attach.MintingPolicy(client.cfg.validator))
             .pay.ToContract(client.scriptAddress, { kind: "inline", value: Data.to(datum, OrderDatum) }, { [coin.policyId + coin.assetName]: p.usdcAmount, [tokenUnit]: 1n })
-            // The policy reads `accept_deadline > now`, so the transaction
-            // has to say when "now" is.
+            // The policy reads `accept_deadline > latest`, the window's END,
+            // so the window has to close before the accept deadline.
             .validFrom(now - VALIDITY_SLACK_MS)
-            .validTo(now + 5 * 60_000);
+            .validTo(Math.min(now + VALIDITY_AHEAD_MS, Number(datum.accept_deadline) - 1000));
         return await tx
             .attachMetadata(MESSAGE_LABEL, messageMetadata("place", datum.order_id))
             .complete({ setCollateral: COLLATERAL_LOVELACE });

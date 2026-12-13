@@ -4,7 +4,7 @@ import { z } from "zod";
 import { err } from "../errors.js";
 import { signerSetProblem } from "../resolution.js";
 import { beginSpend, walletPkh, orderUnit } from "./_common.js";
-import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams } from "./_prepare.js";
+import { completeFor, executeTx, fromTx, parseParams } from "./_prepare.js";
 /** How long co-signers get by default, and at most. */
 const DEFAULT_VALID_MS = 24 * 60 * 60 * 1000;
 const MAX_VALID_MS = 48 * 60 * 60 * 1000;
@@ -73,14 +73,18 @@ export const resolveDispute = (client) => {
             const problem = signerSetProblem(signers, order.datum.resolvers, Number(order.datum.resolver_threshold));
             if (problem)
                 throw new Error(problem);
-            let tx = beginSpend(client, order, { Resolve: { to_merchant: p.toMerchant } }, [p.evidenceHash ?? "no-evidence"])
-                .pay.ToAddress(p.targetAddress, {
-                [orderUnit(order)]: order.datum.usdc_amount,
-            })
-                .validTo(Date.now() + p.validForMs);
-            for (const k of signers)
-                tx = tx.addSignerKey(k.toLowerCase());
-            return tx.complete({ setCollateral: COLLATERAL_LOVELACE });
+            const validTo = Date.now() + p.validForMs;
+            return completeFor((lovelace) => {
+                let tx = beginSpend(client, order, { Resolve: { to_merchant: p.toMerchant } }, [p.evidenceHash ?? "no-evidence"])
+                    .pay.ToAddress(p.targetAddress, {
+                    lovelace,
+                    [orderUnit(order)]: order.datum.usdc_amount,
+                })
+                    .validTo(validTo);
+                for (const k of signers)
+                    tx = tx.addSignerKey(k.toLowerCase());
+                return tx;
+            }, order.utxo.assets.lovelace);
         });
     }));
     const execute = (raw) => executeTx(prepare(raw));

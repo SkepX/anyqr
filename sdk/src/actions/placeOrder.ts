@@ -3,7 +3,14 @@ import { z } from "zod";
 import type { QrpayClient } from "../client.js";
 import { resolverSet } from "../client.js";
 import { OrderDatum } from "../types.js";
-import { COLLATERAL_LOVELACE, executeTx, fromTx, parseParams, VALIDITY_SLACK_MS } from "./_prepare.js";
+import {
+  COLLATERAL_LOVELACE,
+  executeTx,
+  fromTx,
+  parseParams,
+  VALIDITY_AHEAD_MS,
+  VALIDITY_SLACK_MS,
+} from "./_prepare.js";
 import { feePkh } from "./_common.js";
 import { MESSAGE_LABEL, messageMetadata } from "../tag.js";
 
@@ -99,10 +106,10 @@ export const placeOrder = (client: QrpayClient) => {
             { kind: "inline", value: Data.to(datum, OrderDatum) },
             { [coin.policyId + coin.assetName]: p.usdcAmount, [tokenUnit]: 1n },
           )
-          // The policy reads `accept_deadline > now`, so the transaction
-          // has to say when "now" is.
+          // The policy reads `accept_deadline > latest`, the window's END,
+          // so the window has to close before the accept deadline.
           .validFrom(now - VALIDITY_SLACK_MS)
-          .validTo(now + 5 * 60_000);
+          .validTo(Math.min(now + VALIDITY_AHEAD_MS, Number(datum.accept_deadline) - 1000));
         type Meta = Parameters<typeof tx.attachMetadata>[1];
         return await tx
           .attachMetadata(
