@@ -68,7 +68,7 @@ rate quotes — so there is no slack to lose.
    KERIA_URL=https://keria.anyqr.cash \
    KERIA_BOOT_URL=https://keria-boot.anyqr.cash \
    KERI_WITNESS_URL=https://wit1.anyqr.cash,https://wit2.anyqr.cash,https://wit3.anyqr.cash \
-   ANYQR_SCHEMA_OOBI=https://schemas.anyqr.cash/oobi/EFh4LO2vKI2SdezGVOsWi5sn4VNSR1aJEfY6Y-W86kyZ \
+   ANYQR_SCHEMA_OOBI=https://schemas.anyqr.cash/oobi/EF9DgPg1uIXFg2IxzGAueJ6vrhmxr3cdJcmN7sLrPS7y \
    pnpm keria:check
    ```
 
@@ -116,12 +116,11 @@ redesign, not an optimisation.
 
 ## Still to do here
 
-**An anyqr issuer AID with a credential registry**, held separately from
-the desks. `e2e:authority` currently creates both the issuer and the desk
-in one local agent, which is fine for proving the four verification steps
-and wrong for production: an AUTH_BEGIN's credential chain should be
-issued by a party other than the desk it vouches for. In production the
-issuer is anyqr's own agent and the desk's is the merchant's.
+**The issuer is set up** (3 December 2026): anyqr's issuer
+`EFc0ZP4iul_JQT2P2hxIvmlf-8msPrpbrUiZgkD741p4` and its registry live on
+this agent, created by `pnpm issuer:bootstrap`, separate from every user's
+identity. Its passcode is a server secret (`ANYQR_ISSUER_BRAN`); back it up
+with the volumes, because a new issuer means re-issuing every credential.
 
 **Spreading the witnesses.** Three containers on one machine survive a
 crashed process, not a dead host. Once the stack is proven, moving one or

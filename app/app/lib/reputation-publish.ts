@@ -6,6 +6,7 @@ import {
   signAndSubmitPrepared,
   withTxLock,
 } from "./client-sdk";
+import { ensureAuthority } from "./authority";
 import { aidNameFor, rememberAid, walletAgent } from "./keri";
 import { isDeadChannelError, withWalletKeepAlive, type Cip30Api } from "./wallet";
 
@@ -63,6 +64,10 @@ export async function stampReputation(
   const aidName = aidNameFor(p.raterRole, p.raterPkh);
   const aid = await agent.aidFor(aidName);
   rememberAid(p.raterRole, p.raterPkh, aid);
+
+  // The stamp is the rater's attestation, so it needs the rater's
+  // authority on chain first. Normally already there from setup.
+  await ensureAuthority(getApi, { aid, pkh: p.raterPkh, role: p.raterRole });
 
   let sealedAt: string | null = null;
   const seal = async (digest: string): Promise<string> => {

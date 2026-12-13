@@ -9,6 +9,7 @@ import {
   signAndSubmitPrepared,
   withTxLock,
 } from "./client-sdk";
+import { ensureAuthority } from "./authority";
 import { aidNameFor, rememberAid, walletAgent } from "./keri";
 import { isDeadChannelError, withWalletKeepAlive, type Cip30Api } from "./wallet";
 
@@ -51,6 +52,17 @@ export async function anchorMyIdentity(
   const aidName = aidNameFor(record.role, record.pkh);
   const aid = await agent.aidFor(aidName);
   rememberAid(record.role, record.pkh, aid);
+
+  // Authority first: CIP-0170 verifies an attestation only if an
+  // AUTH_BEGIN for its AID was on chain before it. Once per identity.
+  await ensureAuthority(getApi, {
+    aid,
+    pkh: record.pkh,
+    role: record.role,
+    ...(record.role === "merchant"
+      ? { corridors: record.corridors.map((c) => `${c.rail}:${c.currency}`) }
+      : {}),
+  });
 
   // The seal, taken by the SDK over the record it is about to publish.
   //

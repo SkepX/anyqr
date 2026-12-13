@@ -1,4 +1,4 @@
-// Build the anyqr merchant-desk ACDC schema and compute its SAID.
+// Build the anyqr identity ACDC schema and compute its SAID.
 //
 // An AUTH_BEGIN publishes the credential chain that establishes why an AID
 // may attest. A chain needs a credential, a credential needs a schema, and
@@ -22,39 +22,50 @@ await ready();
 const OUT_DIR = new URL("./schema/", import.meta.url).pathname;
 
 /**
- * The credential anyqr issues to a merchant desk.
+ * The credential anyqr issues to every identity, buyer or merchant desk.
  *
- * Deliberately thin. It says this AID is a desk anyqr recognises, on these
- * corridors, bound to this Cardano key hash — nothing about the desk's
- * trustworthiness, which is what the reputation attestations are for. A
- * credential that claimed more than the issuer can know would be worse
- * than none.
+ * Every identity needs one, not only desks: a buyer's anchor and the
+ * reputation stamps a buyer signs are CIP-0170 attestations too, and an
+ * attestation with no AUTH_BEGIN behind it fails the first verification
+ * step whoever made it. An earlier schema, AnyqrMerchantDesk, covered desks
+ * only and left every buyer's attestations unverifiable.
+ *
+ * Deliberately thin. It says this AID is one anyqr recognises, in this
+ * role, bound to this Cardano key hash (and for a desk, on these
+ * corridors). Nothing about trustworthiness, which is what the reputation
+ * attestations are for. A credential that claimed more than the issuer can
+ * know would be worse than none.
  */
 function build() {
   // Saidified first: the outer digest covers this block's `$id`.
   const attributes = {
     $id: "",
-    description: "Attributes of an anyqr merchant desk credential",
+    description: "Attributes of an anyqr identity credential",
     type: "object",
     properties: {
       d: { description: "Attributes block SAID", type: "string" },
-      i: { description: "Desk AID — who the credential is about", type: "string" },
+      i: { description: "AID the credential is about", type: "string" },
       dt: {
         description: "Issuance date-time",
         type: "string",
         format: "date-time",
       },
       pkh: {
-        description: "Cardano payment key hash the desk settles with, hex",
+        description: "Cardano payment key hash the identity transacts with, hex",
         type: "string",
       },
+      role: {
+        description: "What the identity does on anyqr",
+        type: "string",
+        enum: ["buyer", "merchant"],
+      },
       corridors: {
-        description: "Corridors the desk is recognised on, RAIL:CCY, comma separated",
+        description: "For a desk, the corridors it settles, RAIL:CCY, comma separated",
         type: "string",
       },
     },
     additionalProperties: false,
-    required: ["d", "i", "dt", "pkh"],
+    required: ["d", "i", "dt", "pkh", "role"],
   };
 
   const [, saidifiedAttrs] = Saider.saidify(
@@ -67,11 +78,11 @@ function build() {
   const schema = {
     $id: "",
     $schema: "http://json-schema.org/draft-07/schema#",
-    title: "AnyqrMerchantDesk",
+    title: "AnyqrIdentity",
     description:
-      "A desk anyqr recognises for settling QR payments, bound to a Cardano key hash.",
+      "An identity anyqr recognises, as a buyer or a merchant desk, bound to a Cardano key hash.",
     type: "object",
-    credentialType: "AnyqrMerchantDesk",
+    credentialType: "AnyqrIdentity",
     version: "1.0.0",
     properties: {
       v: { description: "Credential version string", type: "string" },

@@ -16,7 +16,7 @@
 // serve it, issue a real ACDC against it, and publish the chain.
 //
 // WHO VOUCHES FOR WHOM. Two AIDs: an issuer standing for anyqr, and the
-// merchant desk. The issuer issues an AnyqrMerchantDesk credential ABOUT
+// merchant desk. The issuer issues an AnyqrIdentity credential ABOUT
 // the desk, so the desk's attestations are backed by a statement from
 // someone else — which is the point of a chain. Both AIDs live in the same
 // local KERIA here, which a production deployment would not do: the issuer
@@ -45,7 +45,7 @@ import { bfApi, withFreshWallet, scanTx, network, describeSdkError, escrowValida
 
 const SCHEMA_URL =
   process.env.ANYQR_SCHEMA_OOBI ??
-  "http://127.0.0.1:7723/oobi/EFh4LO2vKI2SdezGVOsWi5sn4VNSR1aJEfY6Y-W86kyZ";
+  "http://127.0.0.1:7723/oobi/EF9DgPg1uIXFg2IxzGAueJ6vrhmxr3cdJcmN7sLrPS7y";
 const SCHEMA_SAID = SCHEMA_URL.split("/").pop();
 
 const ISSUER_NAME = "anyqr-issuer";
@@ -123,7 +123,7 @@ const credentialSaid = await agent.issueCredential(ISSUER_NAME, {
   registry,
   schema: SCHEMA_SAID,
   holder: deskAid,
-  attributes: { pkh, corridors: "UPI:INR" },
+  attributes: { pkh, role: "merchant", corridors: "UPI:INR" },
 });
 console.log(`credential   ${credentialSaid}`);
 check("credential: issued", typeof credentialSaid === "string" && credentialSaid.startsWith("E"));

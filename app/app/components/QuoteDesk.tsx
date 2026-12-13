@@ -17,6 +17,8 @@ interface Rates {
   rates: Record<string, number>;
   stale?: boolean;
   fetchedAt?: number;
+  /** Currencies with no usable rate right now, and why. */
+  unavailable?: Record<string, string>;
 }
 
 /**
@@ -206,7 +208,10 @@ export function QuoteDesk() {
                 )}
               </>
             ) : (
-              <>no reference rate for {ccy || "this corridor"}</>
+              <>
+                no reference rate for {ccy || "this corridor"}
+                {ccy && rates?.unavailable?.[ccy] ? `: ${rates.unavailable[ccy]}` : ""}
+              </>
             )}
           </div>
         </>

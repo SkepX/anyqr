@@ -45,7 +45,8 @@ export interface Footprint {
   /** The identity state thread's validator and its token policy. */
   identity: { scriptHash: string; address: string };
   /**
-   * The ACDC schema merchants' credentials are issued against, by SAID.
+   * The ACDC schema every identity's credential is issued against, by
+   * SAID.
    *
    * Declared because §3.2 commits to it and because a credential naming
    * a schema nobody can resolve is not checkable. The SAID is the file's
@@ -53,6 +54,12 @@ export interface Footprint {
    * different SAID is a different schema.
    */
   schemaSaid: string | null;
+  /**
+   * anyqr's issuer AID: the identifier that signs the credential each
+   * AUTH_BEGIN publishes. A verifier checks the chain's issuer against
+   * this rather than taking our word for who vouched.
+   */
+  issuerAid: string | null;
   assets: Array<{ policyId: string; assetName: string; label: string }>;
   metadataLabels: Array<{ label: number; purpose: string }>;
   messageTag: string;
@@ -89,6 +96,7 @@ export function footprint(): Footprint {
       address: cfg.identity.address,
     },
     schemaSaid: schemaSaid(),
+    issuerAid: process.env.ANYQR_ISSUER_AID?.trim() || null,
     // Every coin an order may lock: volume in any of them is anyqr's.
     assets: cfg.stablecoins.map((c) => ({
       policyId: c.policyId,
@@ -106,20 +114,20 @@ export function footprint(): Footprint {
 }
 
 /**
- * The ACDC schema's SAID, read from the generated file rather than
- * hardcoded.
+ * The ACDC schema's SAID.
  *
- * A SAID is self-addressing: it is a digest of the schema's own content,
- * so a hardcoded constant and a regenerated schema can silently disagree,
- * and the symptom would be credentials nobody can verify. The filename IS
- * the SAID, so reading the directory keeps the two in step by
- * construction.
+ * From `ANYQR_SCHEMA_SAID`, the setting credentials are actually issued
+ * against, so the declaration and the issuance cannot disagree. A
+ * deployment uploads `app/` alone, so the generated file under
+ * `scripts/schema` is not there to read: reading it is the fallback for
+ * running from the repository, where the filename IS the SAID.
  *
- * Null when the schema has not been generated (`pnpm acdc:schema`), and
- * null rather than a guess — a footprint that names a schema which does
- * not exist is worse than one that admits it has none yet.
+ * Null rather than a guess when neither is there: a footprint that names
+ * a schema which does not exist is worse than one that admits it has none.
  */
 export function schemaSaid(): string | null {
+  const set = process.env.ANYQR_SCHEMA_SAID?.trim();
+  if (set) return set;
   try {
     const dir = join(process.cwd(), "..", "scripts", "schema");
     const found = readdirSync(dir).find((f) => f.endsWith(".json"));

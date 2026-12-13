@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { anchorMyIdentity } from "../lib/anchor";
+import { buyerAnchored } from "../lib/buyer-identity";
 import { keriConfig, knownAid } from "../lib/keri";
 import { scanTxUrl, plainTxError } from "../lib/client-sdk";
 import { useWalletConnect } from "../lib/wallet";
@@ -83,6 +84,21 @@ export function IdentityCard() {
     try {
       const { paymentCredentialOf } = await import("@lucid-evolution/lucid");
       const pkh = paymentCredentialOf(conn.address).hash;
+      // Ask the chain first, as the pay screen does. The check on load
+      // runs only when this browser already knows the wallet's AID, so on
+      // a new device, or after storage was cleared, an anchored wallet was
+      // offered "Set up" again and paid for a second anchor. This works the
+      // AID out from the wallet (one signature) and throws when the chain
+      // cannot say, rather than reading "could not check" as "not anchored".
+      if (await buyerAnchored(getApi, conn.address)) {
+        setAid(knownAid("buyer", pkh));
+        try {
+          setTxHash(localStorage.getItem(`anyqr.buyer.identityTx.${pkh}`) ?? "");
+        } catch {
+          setTxHash("");
+        }
+        return;
+      }
       const result = await anchorMyIdentity(getApi, conn.address, {
         v: 1,
         pkh,
@@ -113,19 +129,25 @@ export function IdentityCard() {
     }
   };
 
-  if (txHash)
+  // An empty hash is anchored, with the transaction unknown to this
+  // browser (storage blocked): still nothing to set up.
+  if (txHash !== null)
     return (
       <div className="card mb-6">
         <div className="eyebrow mb-2">Your identity</div>
         {aid && <div className="text-xs font-mono break-all mb-2">{aid}</div>}
-        <a
-          href={scanTxUrl(txHash) ?? undefined}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-sm underline text-[color:var(--success)]"
-        >
-          Anchored on chain ✓
-        </a>
+        {txHash ? (
+          <a
+            href={scanTxUrl(txHash) ?? undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm underline text-[color:var(--success)]"
+          >
+            Anchored on chain ✓
+          </a>
+        ) : (
+          <span className="text-sm text-[color:var(--success)]">Anchored on chain ✓</span>
+        )}
       </div>
     );
 
@@ -136,7 +158,7 @@ export function IdentityCard() {
       <div className="text-sm text-[color:var(--text-muted)] mb-3 max-w-prose">
         Needed once before your first payment. Gives this wallet a history
         that merchants can see, signed by an identifier only you control.
-        Costs one network fee. Do it now, or the pay screen asks for it.
+        Costs up to two small network fees. Do it now, or the pay screen asks for it.
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input

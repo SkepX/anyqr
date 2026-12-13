@@ -595,3 +595,55 @@ export async function claimKindsOfTx(
   if (!anchored || checkAnchorConformance(anchored).length > 0) return undefined;
   return (anchored.claims ?? []).map((c) => c.kind);
 }
+
+/**
+ * The latest authority event per AID: an AUTH_BEGIN that authorises it, or
+ * an AUTH_END that revoked it.
+ *
+ * An AUTH_BEGIN is a self-payment carrying label 170, not a spend at the
+ * identity validator, so no thread points at it and the only index is the
+ * label. Blockfrost returns each row's metadata with it, newest first, so
+ * one page is a hundred events read with one call. The map is kept for the
+ * life of the server instance and refreshed from the top: a later call
+ * reads only until it meets a transaction it has already seen, so the cost
+ * is the new events, not the history.
+ *
+ * Throws when the first page cannot be read. "Could not look" must stay
+ * distinct from "none published", and the caller decides what an unknown
+ * is worth.
+ */
+const authorityLatest = new Map<string, { t: "AUTH_BEGIN" | "AUTH_END"; txHash: string }>();
+const authoritySeen = new Set<string>();
+/** A bound on one refresh, so a cold instance cannot page forever. */
+const AUTHORITY_MAX_PAGES = 50;
+
+export async function authorityOf(
+  aid: string,
+): Promise<{ t: "AUTH_BEGIN" | "AUTH_END"; txHash: string } | null> {
+  const fresh: Array<{ tx_hash: string; json_metadata: unknown }> = [];
+  for (let page = 1; page <= AUTHORITY_MAX_PAGES; page++) {
+    const rows = await bf<Array<{ tx_hash: string; json_metadata: unknown }>>(
+      `/metadata/txs/labels/${CIP170_LABEL}?order=desc&count=100&page=${page}`,
+    );
+    if (!rows) {
+      if (page === 1) throw new Error("could not read label 170 from the chain");
+      break;
+    }
+    const unseen = rows.filter((r) => !authoritySeen.has(r.tx_hash));
+    fresh.push(...unseen);
+    if (rows.length < 100 || unseen.length < rows.length) break;
+  }
+  // Newest first, and everything read now is newer than what the map
+  // already holds: the first event met for an AID is its latest.
+  const met = new Set<string>();
+  for (const row of fresh) {
+    authoritySeen.add(row.tx_hash);
+    const env = row.json_metadata as Record<string, unknown> | null;
+    if (!env || (env.t !== "AUTH_BEGIN" && env.t !== "AUTH_END")) continue;
+    const who = Array.isArray(env.i) ? env.i.map(String).join("") : String(env.i ?? "");
+    if (!who || met.has(who)) continue;
+    met.add(who);
+    authorityLatest.set(who, { t: env.t, txHash: row.tx_hash });
+  }
+  return authorityLatest.get(aid) ?? null;
+}

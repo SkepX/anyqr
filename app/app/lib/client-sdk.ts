@@ -250,6 +250,72 @@ export async function buildClient(api: Cip30Api, minFreeAda = 3) {
 
 type BuiltClient = Awaited<ReturnType<typeof buildClient>>;
 
+/** Transactions this tab submitted lately.
+ *
+ *  Waiting for a transaction to confirm is not enough before building the
+ *  next one: the address-coins view has lagged a confirmed transaction by
+ *  over a minute, and two transactions in a row from one wallet (an
+ *  identity's AUTH_BEGIN, then its first attestation) built the second on
+ *  a coin the first had spent. Every build subtracts what these spent. */
+const recentSubmits: Array<{ hash: string; at: number }> = [];
+const RECENT_SUBMIT_MS = 5 * 60_000;
+function noteSubmitted(hash: string): void {
+  if (!recentSubmits.some((r) => r.hash === hash)) recentSubmits.push({ hash, at: Date.now() });
+  while (recentSubmits.length > 4) recentSubmits.shift();
+}
+function recentSubmitted(): string[] {
+  const since = Date.now() - RECENT_SUBMIT_MS;
+  return recentSubmits.filter((r) => r.at >= since).map((r) => r.hash);
+}
+
+/** The coins a transaction spent, as `txHash#index`. Empty until it is on
+ *  chain, which is right: an unconfirmed transaction has spent nothing. */
+async function spentBy(txHash: string, attempts: number): Promise<string[]> {
+  const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const r = await fetch(`${bfBase()}/txs/${txHash}/utxos`, {
+        headers: { project_id: key },
+      });
+      if (r.ok) {
+        const j = (await r.json()) as {
+          inputs: Array<{ tx_hash: string; output_index: number }>;
+        };
+        return j.inputs.map((inp) => `${inp.tx_hash}#${inp.output_index}`);
+      }
+      const k = await koiosPost<Array<{ inputs: Array<{ tx_hash: string; tx_index: number }> }>>(
+        "tx_info",
+        { _tx_hashes: [txHash], _inputs: true },
+      );
+      if (k?.[0]) return k[0].inputs.map((inp) => `${inp.tx_hash}#${inp.tx_index}`);
+    } catch {}
+    if (i < attempts) await new Promise((res) => setTimeout(res, 2_000));
+  }
+  return [];
+}
+
+/** Leave out coins a node already knows are spent.
+ *
+ *  The address-coins view lists them for a minute or more after the
+ *  spending transaction confirms, and a transaction from another tab or
+ *  device is not one this tab can subtract by hash. Koios answers from a
+ *  node, so one `utxo_info` call over the listed coins catches them. If
+ *  Koios cannot be reached the list is used as it is, as before. */
+async function withoutSpent<T extends { txHash: string; outputIndex: number }>(
+  utxos: T[],
+): Promise<T[]> {
+  if (utxos.length === 0) return utxos;
+  const rows = await koiosPost<Array<{ tx_hash: string; tx_index: number; is_spent?: boolean }>>(
+    "utxo_info",
+    { _utxo_refs: utxos.map((u) => `${u.txHash}#${u.outputIndex}`), _extended: false },
+  );
+  if (!rows) return utxos;
+  const spent = new Set(rows.filter((r) => r.is_spent).map((r) => `${r.tx_hash}#${r.tx_index}`));
+  if (spent.size > 0)
+    console.log(`[buildClient] ${spent.size} listed coin(s) already spent, left out`);
+  return utxos.filter((u) => !spent.has(`${u.txHash}#${u.outputIndex}`));
+}
+
 /** (Re)load the wallet's CONFIRMED coins from Blockfrost into the Lucid
  *  instance. Must be called again right before building whenever time
  *  has passed since the client was created (e.g. after waiting for an
@@ -265,41 +331,20 @@ export async function refreshWalletView(
   // The address-coins endpoint has served answers >100s stale (session-
   // sticky replicas), listing coins a confirmed tx already consumed. A
   // confirmed tx's OWN input list is immutable and therefore always
-  // truthful — subtract those coins explicitly.
+  // truthful — subtract those coins explicitly: the named transaction's,
+  // and those of whatever this tab submitted in the last few minutes.
   const spent = new Set<string>();
   if (excludeSpentByTx) {
-    const key = process.env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID ?? "";
-    for (let i = 1; i <= 3; i++) {
-      try {
-        const r = await fetch(
-          `${bfBase()}/txs/${excludeSpentByTx}/utxos`,
-          { headers: { project_id: key } },
-        );
-        if (r.ok) {
-          const j = (await r.json()) as {
-            inputs: Array<{ tx_hash: string; output_index: number }>;
-          };
-          for (const inp of j.inputs) spent.add(`${inp.tx_hash}#${inp.output_index}`);
-          break;
-        }
-        const k = await koiosPost<Array<{ inputs: Array<{ tx_hash: string; tx_index: number }> }>>(
-          "tx_info",
-          { _tx_hashes: [excludeSpentByTx], _inputs: true },
-        );
-        if (k?.[0]) {
-          for (const inp of k[0].inputs) spent.add(`${inp.tx_hash}#${inp.tx_index}`);
-          break;
-        }
-      } catch {}
-      await new Promise((res) => setTimeout(res, 2_000));
-    }
+    for (const c of await spentBy(excludeSpentByTx, 3)) spent.add(c);
     if (spent.size === 0)
       console.warn("[buildClient] couldn't load spender inputs — pruning skipped");
   }
+  for (const hash of recentSubmitted())
+    if (hash !== excludeSpentByTx) for (const c of await spentBy(hash, 1)) spent.add(c);
   for (let attempt = 1; ; attempt++) {
     try {
-      const confirmed = (await lucid.utxosAt(addr)).filter(
-        (u) => !spent.has(`${u.txHash}#${u.outputIndex}`),
+      const confirmed = await withoutSpent(
+        (await lucid.utxosAt(addr)).filter((u) => !spent.has(`${u.txHash}#${u.outputIndex}`)),
       );
       if (confirmed.length > 0) lucid.overrideUTxOs(confirmed);
       else
@@ -635,6 +680,7 @@ export async function signAndSubmitPrepared(
         console.log(`[submit] via ${door} (attempt ${attempt})`);
         const hash = await withStepTimeout(submit(), 25_000, `${door} submit`);
         console.log(`[submit] ${door} accepted the tx`);
+        noteSubmitted(hash);
         holdQueueUntilConfirmed(hash);
         return hash;
       } catch (e) {
@@ -642,6 +688,7 @@ export async function signAndSubmitPrepared(
         const msg = String((e as { message?: string })?.message ?? e);
         const included = await resolveAlreadyIncluded(msg);
         if (included) {
+          noteSubmitted(included);
           holdQueueUntilConfirmed(included);
           return included;
         }

@@ -579,16 +579,12 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
                 later, not a step in setting up a desk, and three providers
                 asking for bank logins sitting open mid-form read as
                 something required. */}
-            {admissionState && !admissionState.admitted && (
-              <div className="text-xs mb-2 text-[color:var(--warning)]">
-                {admissionState.reason} anyqr will not route orders to this
-                desk until that is fixed.
-              </div>
-            )}
-            {admissionState && admissionState.admitted && !admissionState.enforced && (
+            {/* Says what the app does: admission is advisory, and a desk
+                with no proof sees and accepts orders (lib/admission). */}
+            {admissionState?.reason && (
               <div className="text-xs mb-2 text-[color:var(--text-faint)]">
-                Admission is advisory on Preprod: a desk with no proof can
-                still accept here. It is enforced on Mainnet.
+                {admissionState.reason} You can still take orders: a proof is
+                not required yet.
               </div>
             )}
             <button
@@ -605,9 +601,7 @@ export function DeskSetup({ onReady }: { onReady?: () => void }) {
               )}
               {claims.length === 0 && (
                 <span className="text-[color:var(--text-faint)] normal-case font-normal">
-                  {admissionState?.enforced
-                    ? "required to be routed orders"
-                    : "raises your limits"}
+                  optional
                 </span>
               )}
             </button>

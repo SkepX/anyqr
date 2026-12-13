@@ -6,6 +6,7 @@ import {
   signAndSubmitPrepared,
   withTxLock,
 } from "./client-sdk";
+import { ensureAuthority } from "./authority";
 import { aidNameFor, rememberAid, walletAgent } from "./keri";
 import { isDeadChannelError, withWalletKeepAlive, type Cip30Api } from "./wallet";
 
@@ -48,6 +49,10 @@ export async function publishMyQuote(
   const aidName = aidNameFor("merchant", pkh);
   const aid = await agent.aidFor(aidName);
   rememberAid("merchant", pkh, aid);
+
+  // A desk anchored before authority was published gets it here, ahead of
+  // the quote, so the quote verifies. A no-op once it exists.
+  await ensureAuthority(getApi, { aid, pkh, role: "merchant", corridors: [params.corridor] });
 
   let sealedAt: string | null = null;
   const seal = async (digest: string): Promise<string> => {

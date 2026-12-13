@@ -6,16 +6,20 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Issue anyqr's credential for a merchant desk, and return the chain.
+ * Issue anyqr's credential for an identity, and return the chain.
  *
- * POST { aid, pkh, corridors } -> { credentialSaid, chain, schemaSaid }
+ * POST { aid, pkh, role, corridors? } -> { credentialSaid, chain, schemaSaid }
  *
  * The chain is what an AUTH_BEGIN publishes: the credential, the issuer's
  * key event log and the registry events, so a verifier can check who
- * vouched for this desk without asking us for anything afterwards.
+ * vouched for this identity without asking us for anything afterwards.
  *
- * WHY THE SERVER HOLDS THIS KEY. The assertion is ours — "this is a desk
- * anyqr recognises" — so the key that makes it has to be ours too. It is
+ * Buyers get one as well as desks. A buyer's anchor and the reputation
+ * stamps they sign are CIP-0170 attestations, and without an AUTH_BEGIN
+ * behind them they fail the first verification step.
+ *
+ * WHY THE SERVER HOLDS THIS KEY. The assertion is ours — "this is an
+ * identity anyqr recognises" — so the key that makes it has to be ours too. It is
  * a narrow key: it can issue and revoke credentials and nothing else. It
  * cannot seal a merchant's attestations, spend an escrow, or resolve a
  * dispute. The merchant's own passcode is derived in their browser from a
@@ -57,10 +61,10 @@ export async function POST(req: Request) {
       { status: 503 },
     );
 
-  // A desk needs this once when it sets up, again only if it changes.
+  // An identity needs this once, before its first attestation.
   if (!allow(`credential:${clientIp(req)}`, 5, 10 * 60_000))
     return NextResponse.json({ error: "too many requests" }, { status: 429, headers: { "retry-after": "600" } });
-  let body: { aid?: unknown; pkh?: unknown; corridors?: unknown };
+  let body: { aid?: unknown; pkh?: unknown; role?: unknown; corridors?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -88,10 +92,15 @@ export async function POST(req: Request) {
       { status: 400 },
     );
 
+  const role = body.role === "buyer" || body.role === "merchant" ? body.role : null;
+  if (!role)
+    return NextResponse.json({ error: 'role must be "buyer" or "merchant"' }, { status: 400 });
+
   if (!allow(`credential:${pkh}`, 3, 60 * 60_000))
     return NextResponse.json({ error: "too many requests for this key" }, { status: 429, headers: { "retry-after": "3600" } });
 
-  const corridors = Array.isArray(body.corridors)
+  // Corridors describe a desk; a buyer's credential carries none.
+  const corridors = role === "merchant" && Array.isArray(body.corridors)
     ? body.corridors.filter((c): c is string => typeof c === "string").join(",")
     : "";
 
@@ -119,7 +128,7 @@ export async function POST(req: Request) {
       registry,
       schema: schemaSaid,
       holder: aid,
-      attributes: { pkh, ...(corridors ? { corridors } : {}) },
+      attributes: { pkh, role, ...(corridors ? { corridors } : {}) },
     });
 
     const chain = await agent.credentialChain(credentialSaid);

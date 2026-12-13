@@ -115,7 +115,7 @@ services:
       # The schema's own path, not `/` -- and no `|| exit 0`, which made
       # this always pass and reported a server Caddy could not reach as
       # healthy. The SAID is the filename, so a wrong byte is a 404.
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7723/oobi/EFh4LO2vKI2SdezGVOsWi5sn4VNSR1aJEfY6Y-W86kyZ >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7723/oobi/EF9DgPg1uIXFg2IxzGAueJ6vrhmxr3cdJcmN7sLrPS7y >/dev/null 2>&1"]
       interval: 30s
       timeout: 5s
       retries: 3
