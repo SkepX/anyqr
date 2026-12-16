@@ -3,7 +3,7 @@
 ## What it is
 
 About 3 min 14 s, 1920×1080, 30 fps. Footage is the real Preprod app
-(anyqr-preprod.vercel.app), recorded from live transactions with the UI text of commit b0003d9
+(anyqr-preprod.vercel.app), recorded from live transactions with the UI text of commit d886fad
 (no em dashes). Built by `recorder/build-v2.mjs`.
 
 v4 changes two things the person asked for, and nothing else in the footage:

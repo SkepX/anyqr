@@ -1,6 +1,6 @@
 # Response to the review-v1 findings
 
-Two independent reviews of tag `review-v1` (commit `3415b4e5`), both dated 9 December 2026:
+Two independent reviews of tag `review-v1` (commit `e6ade950`; the reports cite it as `3415b4e5`, its hash before the history was rewritten on 16 December 2026), both dated 9 December 2026:
 
 - **Part 1**: "AnyQR escrow contracts", the Medium findings M-1 to M-3. Its Critical and High findings were reported separately.
 - **Security Review Report**: findings F-01 to F-14.
